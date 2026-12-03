@@ -1,6 +1,8 @@
 // @ts-nocheck
 // Codice dell'interfaccia portato dal mockup: da tipizzare man mano.
 import { encodeDoc, decodeDoc, docToJson, parseDocJson } from './io/data';
+import { toLogical, vincoli, obbligatorie, TIPI, STRADE } from './logic/logico';
+import { toSql, DIALETTI } from './logic/sql';
 // PDF e immagini si caricano solo quando servono (jsPDF e pdf-lib sono pesanti)
 const exportPdf=async(...a)=>(await import('./io/export')).exportPdf(...a);
 const svgToPngBlob=async(...a)=>(await import('./io/export')).svgToPngBlob(...a);
@@ -30,7 +32,7 @@ const DEF_SETTINGS={
   lang:'it', advanced:false, attrMode:'entrambi', assocMode:'trascina', camel:true,
   keys:{ent:'e',rel:'a',isa:'g',simple:'t',key:'k',comp:'c',multi:'m',note:'n'},
   combos:{undo:'Ctrl+Z',redo:'Ctrl+Y',cut:'Ctrl+X',copy:'Ctrl+C',paste:'Ctrl+V',dup:'Ctrl+D',del:'Canc',ren:'Invio',esc:'Esc'},
-  warnOverlay:false
+  warnOverlay:false, sqlDialect:'mysql'
 };
 let S=JSON.parse(JSON.stringify(DEF_SETTINGS));
 let doc=null;
@@ -103,6 +105,9 @@ function eSize(e){const nat=Math.max(96,tw(dispEnt(e.name),15,700)+30);return{w:
 function eFont(e){const w=eSize(e).w,need=tw(dispEnt(e.name),15,700)+14;return need>w?Math.max(7,15*w/need):15;}
 function rSize(r){const nat=Math.max(108,tw(r.name,13,600)+62+(S.triangle&&r.dir?18:0));return{w:r.w||nat,h:r.h||58};}
 function rFont(r){const w=rSize(r).w,need=tw(r.name,13,600)+44+(S.triangle&&r.dir?18:0);return need>w?Math.max(7,13*w/need):13;}
+function oSize(o){return kind(o.id)==='r'?rSize(o):eSize(o);}
+// bordo del rombo verso il punto (tx,ty)
+function bRh(o,s,tx,ty){const dx=tx-o.x,dy=ty-o.y;if(!dx&&!dy)return[o.x,o.y];const t=1/(Math.abs(dx)/(s.w/2)+Math.abs(dy)/(s.h/2));return[o.x+dx*t,o.y+dy*t];}
 const inRect=(x,y,o,s)=>Math.abs(x-o.x)<=s.w/2&&Math.abs(y-o.y)<=s.h/2;
 const inRh=(x,y,o,s)=>Math.abs(x-o.x)/(s.w/2)+Math.abs(y-o.y)/(s.h/2)<=1;
 function exitPt(ox,oy,ux,uy,inside){if(!inside(ox,oy))return[ox,oy];let lo=0,hi=3000;for(let i=0;i<32;i++){const t=(lo+hi)/2;inside(ox+ux*t,oy+uy*t)?lo=t:hi=t;}return[ox+ux*lo,oy+uy*lo];}
@@ -147,8 +152,8 @@ function multPos(g){
   return pts[0];
 }
 function attrGeo(a,m){
-  const e=get(a.owner,m);if(!e)return null;const es=eSize(e);
-  const P=[e.x+a.dx,e.y+a.dy];const s=bRect(e,es,P[0],P[1]);
+  const e=get(a.owner,m);if(!e)return null;const es=oSize(e);
+  const P=[e.x+a.dx,e.y+a.dy];const s=kind(e.id)==='r'?bRh(e,es,P[0],P[1]):bRect(e,es,P[0],P[1]);
   const L=Math.hypot(P[0]-s[0],P[1]-s[1])||1;const ux=(P[0]-s[0])/L,uy=(P[1]-s[1])/L;
   const end=[P[0]-ux*5.5,P[1]-uy*5.5];
   let lx,ly,anchor;
@@ -604,8 +609,8 @@ function toolClick(t){
   if(t==='isa')return startIsa();
   if(t==='note'){commit();const one=sel.size===1?[...sel][0]:null;const n=addNote(cx,cy,one&&kind(one)!=='n'&&kind(one)!=='i'?one:null);sel=new Set([n.id]);changed();startRename(n.id);return;}
   if(S.attrMode==='trascina')return toast('Trascina l\'attributo sopra un\'entità (puoi cambiare modo nelle Impostazioni).');
-  const ids=[...sel].filter(id=>kind(id)==='e');
-  if(!ids.length)return toast('Seleziona prima un\'entità, poi premi di nuovo.');
+  const ids=[...sel].filter(id=>kind(id)==='e'||(kind(id)==='r'&&t==='simple'));
+  if(!ids.length)return toast([...sel].some(id=>kind(id)==='r')?'Su un\'associazione si possono mettere solo attributi semplici.':'Seleziona prima un\'entità, poi premi di nuovo.');
   commit();let last;ids.forEach(id=>{last=addAttr(get(id),t);});sel=new Set([last.id]);changed();if(ids.length===1)startRename(last.id);
 }
 function toolDrop(t,cx,cy){
@@ -615,17 +620,20 @@ function toolDrop(t,cx,cy){
   if(t==='isa')return startIsa();
   if(t==='note'){commit();const n=tid&&kind(tid)!=='n'&&kind(tid)!=='i'?addNote(mx,my,tid):addNote(mx,my);
     if(n.anchor){const g=noteGeo(n);n.dx=mx-g.ax;n.dy=my-g.ay;}sel=new Set([n.id]);changed();startRename(n.id);return;}
-  let ent=tid&&kind(tid)==='e'?get(tid):null;
-  if(!ent){let best=null,bd=1e9;M().ents.forEach(e=>{const s=eSize(e);const d=Math.hypot(Math.max(0,Math.abs(mx-e.x)-s.w/2),Math.max(0,Math.abs(my-e.y)-s.h/2));if(d<bd){bd=d;best=e;}});
+  // sulle associazioni solo attributi semplici
+  const okOwner=id=>kind(id)==='e'||(kind(id)==='r'&&t==='simple');
+  let ent=tid&&okOwner(tid)?get(tid):null;
+  if(!ent&&tid&&kind(tid)==='r')return toast('Su un\'associazione si possono mettere solo attributi semplici.');
+  if(!ent){let best=null,bd=1e9;[...M().ents,...(t==='simple'?M().rels:[])].forEach(e=>{const s=oSize(e);const d=Math.hypot(Math.max(0,Math.abs(mx-e.x)-s.w/2),Math.max(0,Math.abs(my-e.y)-s.h/2));if(d<bd){bd=d;best=e;}});
     if(best&&bd<90){commit();const a=addAttr(best,t,[mx,my]);sel=new Set([a.id]);changed();startRename(a.id);return;}
-    return toast('Lascia l\'attributo sopra un\'entità o vicino.');}
+    return toast('Lascia l\'attributo sopra un\'entità o un\'associazione, o vicino.');}
   commit();const a=addAttr(ent,t);sel=new Set([a.id]);changed();startRename(a.id);
 }
 
 /* ================= elimina, copia, incolla ================= */
 function removeIds(ids){const m=M();const del=new Set(ids);
   m.ents.forEach(e=>{if(del.has(e.id)){m.attrs.forEach(a=>a.owner===e.id&&del.add(a.id));m.links.forEach(l=>l.ent===e.id&&del.add(l.id));}});
-  m.rels.forEach(r=>{if(del.has(r.id))m.links.forEach(l=>l.rel===r.id&&del.add(l.id));});
+  m.rels.forEach(r=>{if(del.has(r.id)){m.links.forEach(l=>l.rel===r.id&&del.add(l.id));m.attrs.forEach(a=>a.owner===r.id&&del.add(a.id));}});
   m.isas.forEach(i=>{if(del.has(i.parent))del.add(i.id);i.children=i.children.filter(c=>!del.has(c));if(!i.children.length)del.add(i.id);});
   m.notes.forEach(n=>{if(n.anchor&&del.has(n.anchor)){const g=noteGeo(n);n.x=g.x;n.y=g.y;delete n.anchor;}});
   ['ents','rels','links','attrs','isas','notes'].forEach(k=>m[k]=m[k].filter(o=>!del.has(o.id)));
@@ -635,7 +643,7 @@ let clip=null;
 function copySel(){const m=M();const ids=new Set(sel);if(!ids.size)return false;
   const ents=m.ents.filter(e=>ids.has(e.id)),eids=new Set(ents.map(e=>e.id));
   const rels=m.rels.filter(r=>ids.has(r.id)),rids=new Set(rels.map(r=>r.id));
-  clip=JSON.parse(JSON.stringify({ents,rels,attrs:m.attrs.filter(a=>eids.has(a.owner)),links:m.links.filter(l=>eids.has(l.ent)&&rids.has(l.rel)),
+  clip=JSON.parse(JSON.stringify({ents,rels,attrs:m.attrs.filter(a=>eids.has(a.owner)||rids.has(a.owner)),links:m.links.filter(l=>eids.has(l.ent)&&rids.has(l.rel)),
     notes:m.notes.filter(n=>ids.has(n.id)&&!n.anchor),isas:m.isas.filter(i=>eids.has(i.parent)&&i.children.every(c=>eids.has(c)))}));
   return true;}
 function paste(){if(!clip)return toast('Niente da incollare');commit();const m=M();const map={};const nid=o=>(map[o.id]=uid(o.id[0]));const c=JSON.parse(JSON.stringify(clip));
@@ -697,15 +705,16 @@ function lineAngles(e,m){const A=[];
   return A;}
 const angDist=(a,b)=>{let d=Math.abs(a-b)%(2*Math.PI);return d>Math.PI?2*Math.PI-d:d;};
 function entSides(e,m){ // lati dell'entità da cui escono linee
-  const occ={top:0,right:0,bottom:0,left:0};const es=eSize(e);
+  const occ={top:0,right:0,bottom:0,left:0};const es=oSize(e);
   const mark=(x,y)=>{const dx=x-e.x,dy=y-e.y;if(Math.abs(dx)/(es.w/2+1)>=Math.abs(dy)/(es.h/2+1))occ[dx>=0?'right':'left']++;else occ[dy>=0?'bottom':'top']++;};
+  if(kind(e.id)==='r'){m.links.filter(l=>l.rel===e.id).forEach(l=>{const en=get(l.ent,m);if(en)mark(en.x,en.y);});return occ;}
   m.links.filter(l=>l.ent===e.id).forEach(l=>{const r=get(l.rel,m);if(r)mark(r.x,r.y);});
   m.isas.forEach(i=>{const g=isaGeo(i,m);if(!g)return;if(i.parent===e.id)occ[g.down?'bottom':'top']++;if(i.children.includes(e.id))occ[g.down?'top':'bottom']++;});
   return occ;}
-function attrSide(e,a){const es=eSize(e);return Math.abs(a.dx)/(es.w/2+1)>=Math.abs(a.dy)/(es.h/2+1)?(a.dx>=0?'right':'left'):(a.dy>=0?'bottom':'top');}
+function attrSide(e,a){const es=oSize(e);return Math.abs(a.dx)/(es.w/2+1)>=Math.abs(a.dy)/(es.h/2+1)?(a.dx>=0?'right':'left'):(a.dy>=0?'bottom':'top');}
 const SIDES=['top','right','bottom','left'];
 function placeAttrs(e,list,m){ // attributi sui lati liberi, in ordine, agganciati alla griglia
-  m=m||M();if(!list.length)return;const es=eSize(e);const skip=new Set(list.map(a=>a.id));
+  m=m||M();if(!list.length)return;const es=oSize(e);const skip=new Set(list.map(a=>a.id));
   const occ=entSides(e,m);let free=SIDES.filter(s=>!occ[s]);if(!free.length)free=SIDES.slice();
   const keep=m.attrs.filter(a=>a.owner===e.id&&!skip.has(a.id));
   const cnt={top:0,right:0,bottom:0,left:0};keep.forEach(a=>cnt[attrSide(e,a)]++);
@@ -734,7 +743,7 @@ function autoPlace(e,a){placeAttrs(e,[a]);}
 function relayoutAttrs(e,m){m=m||M();placeAttrs(e,m.attrs.filter(a=>a.owner===e.id),m);}
 // dopo uno spostamento o un nuovo collegamento: ridispone solo gli attributi automatici che ora danno fastidio
 function fixAttrs(entIds,m){m=m||M();
-  entIds.forEach(id=>{const e=get(id,m);if(!e||kind(id)!=='e')return;const es=eSize(e);const occ=entSides(e,m);
+  entIds.forEach(id=>{const e=get(id,m);if(!e||(kind(id)!=='e'&&kind(id)!=='r'))return;const es=oSize(e);const occ=entSides(e,m);
     const mine=m.attrs.filter(a=>a.owner===e.id);if(!mine.length)return;
     const ob=sceneObstacles(m,new Set(mine.map(a=>a.id)));
     const bad=mine.filter(a=>{if(a.man)return false;if(occ[attrSide(e,a)])return true;const g=attrGeo(a,m);const box=attrLabelBox(a,g.P,g.ux,g.uy,es);
@@ -805,9 +814,9 @@ function applyGrid(m,pos){
   const c0=Math.min(...cs),c1=Math.max(...cs),r0=Math.min(...rs),r1=Math.max(...rs);
   const cw={},rh={};for(let c=c0;c<=c1;c++)cw[c]=40;for(let r=r0;r<=r1;r++)rh[r]=50;
   ids.forEach(id=>{const o=get(id,m);if(!o)return;const k=kind(id);const s=k==='e'?eSize(o):rSize(o);
-    const at=k==='e'?m.attrs.filter(a=>a.owner===id):[];const lab=at.length?Math.max(...at.map(a=>tw(a.name,ATTR_FS,400))):0;
-    cw[pos[id].c]=Math.max(cw[pos[id].c],s.w+(k==='e'?60+(at.length?Math.min(140,lab+40):0):50));
-    rh[pos[id].r]=Math.max(rh[pos[id].r],s.h+(k==='e'?70+(at.length?60:0):60));});
+    const at=m.attrs.filter(a=>a.owner===id);const lab=at.length?Math.max(...at.map(a=>tw(a.name,ATTR_FS,400))):0;
+    cw[pos[id].c]=Math.max(cw[pos[id].c],s.w+(k==='e'?60:50)+(at.length?Math.min(140,lab+40):0));
+    rh[pos[id].r]=Math.max(rh[pos[id].r],s.h+(k==='e'?70:60)+(at.length?60:0));});
   const X={},Y={};let x=0;for(let c=c0;c<=c1;c++){X[c]=x+cw[c]/2;x+=cw[c];}let y=0;for(let r=r0;r<=r1;r++){Y[r]=y+rh[r]/2;y+=rh[r];}
   ids.forEach(id=>{const o=get(id,m);if(o){o.x=snapv(X[pos[id].c]);o.y=snapv(Y[pos[id].r]);}});
   // due associazioni tra le stesse due entità: affiancate
@@ -815,7 +824,7 @@ function applyGrid(m,pos){
   Object.entries(pairs).forEach(([k,g])=>{if(g.length<2)return;const[a,b]=k.split('|').map(id=>get(id,m));g.forEach((r,i)=>{r.x=snapv((a.x+b.x)/2);r.y=snapv((a.y+b.y)/2);const dx=b.x-a.x,dy=b.y-a.y,L=Math.hypot(dx,dy)||1,off=(i-(g.length-1)/2)*90;r.x+=snapv(-dy/L*off);r.y+=snapv(dx/L*off);});});
 }
 function placeAllAttrs(m){const tmp=m.attrs.slice();m.attrs.length=0;tmp.forEach(a=>{a.man=false;});
-  m.ents.slice().sort((a,b)=>tmp.filter(x=>x.owner===b.id).length-tmp.filter(x=>x.owner===a.id).length).forEach(e=>{const mine=tmp.filter(a=>a.owner===e.id);mine.forEach(a=>m.attrs.push(a));placeAttrs(e,mine,m);});
+  [...m.ents.slice().sort((a,b)=>tmp.filter(x=>x.owner===b.id).length-tmp.filter(x=>x.owner===a.id).length),...m.rels].forEach(e=>{const mine=tmp.filter(a=>a.owner===e.id);mine.forEach(a=>m.attrs.push(a));placeAttrs(e,mine,m);});
   tmp.forEach(a=>{if(!m.attrs.includes(a))m.attrs.push(a);});}
 function arrange(){
   const m=M();if(!m.ents.length)return toast('Il foglio è vuoto.');commit();
@@ -858,6 +867,7 @@ function renderPanel(){
   if(ids.length===0){
     h+=`<div class="psec"><h3>Foglio</h3><label class="fld"><span>Titolo in alto sul foglio</span><input data-sheet="title" value="${esc(SH().title)}" placeholder="Es. Schema ER – Biblioteca"></label>
       <div class="stats"><div><b>${m.ents.length}</b><span>entità</span></div><div><b>${m.rels.length}</b><span>associazioni</span></div><div><b>${m.attrs.length}</b><span>attributi</span></div></div>
+      <button class="btn" data-cmd="view.logico" style="width:100%;margin-bottom:10px">Schema logico e SQL</button>
       <p class="note">Trascina gli elementi dalla barra a sinistra. Tocca due volte un elemento per rinominarlo. Trascina lo sfondo per spostarti, rotellina o due dita per lo zoom, Maiusc + trascina per selezionare più elementi.</p></div>`;
   }else if(ids.length===1){const id=ids[0],o=get(id),k=kind(id);
     if(k==='e'){const at=m.attrs.filter(a=>a.owner===id);
@@ -871,15 +881,18 @@ function renderPanel(){
        (S.triangle?`<div class="fld"><span>Verso di lettura (triangolino)</span><div class="seg">${[['','Nessuno'],['l','←'],['r','→'],['u','↑'],['d','↓']].map(([v,t])=>`<button data-dir="${v}" class="${(o.dir||'')===v?'on':''}">${t}</button>`).join('')}</div></div>`:'')+
        `<button class="btn sm danger" data-a="del">Elimina</button></div>
        <div class="psec"><h3>Lati (${ls.length})</h3>${ls.map(l=>{const e=get(l.ent);return`<div class="fld"><span>${esc(dispEnt(e?e.name:'?'))}</span><div class="row"><div class="seg">${['1','N','M'].map(c=>`<button data-lc="${l.id}:${c}" class="${l.card===c?'on':''}">${c}</button>`).join('')}</div><div class="seg"><button data-lp="${l.id}:obb" class="${l.part==='obb'?'on':''}">Continua</button><button data-lp="${l.id}:fac" class="${l.part==='fac'?'on':''}">Tratt.</button></div></div></div>`;}).join('')}
-       <p class="note">${S.assocMode==='trascina'?'Per un altro lato trascina il pallino + blu dall\'associazione a un\'entità.':''}</p></div>`;}
+       <p class="note">${S.assocMode==='trascina'?'Per un altro lato trascina il pallino + blu dall\'associazione a un\'entità.':''}</p></div>`;
+      const at=m.attrs.filter(a=>a.owner===id);
+      h+=`<div class="psec"><h3>Attributi (${at.length})</h3><div class="row"><button class="btn sm" data-add="simple">+ ${KNAME.simple}</button></div>
+       <div class="alist">${at.map(a=>`<div class="aitem"><span title="${KNAME[a.kind]}">${KICON[a.kind]}</span><span class="nm">${esc(a.name)}</span><span><button data-go="${a.id}" title="Seleziona">Modifica</button></span></div>`).join('')||'<p class="note">Facoltativi. Nello schema logico vanno insieme alla chiave esterna (1:N, 1:1) o nella nuova tabella (N:M, ternarie).</p>'}</div></div>`;}
     else if(k==='l'){const e=get(o.ent),r=get(o.rel);
       h+=`<div class="psec"><h3>Linea</h3><h2>${esc(dispEnt(e.name))} — ${esc(r.name)}</h2>
        <div class="fld"><span>Molteplicità (vicino a ${esc(dispEnt(e.name))})</span><div class="seg">${['1','N','M'].map(c=>`<button data-lc="${o.id}:${c}" class="${o.card===c?'on':''}">${c}</button>`).join('')}</div></div>
        <div class="fld"><span>Partecipazione</span><div class="seg"><button data-lp="${o.id}:obb" class="${o.part==='obb'?'on':''}">Continua</button><button data-lp="${o.id}:fac" class="${o.part==='fac'?'on':''}">Tratteggiata</button></div></div>
        <button class="btn sm danger" data-a="del">Elimina linea</button></div>`;}
-    else if(k==='a'){const e=get(o.owner);
-      h+=`<div class="psec"><h3>Attributo di ${esc(dispEnt(e.name))}</h3><label class="fld"><span>Nome</span><input data-f="name" value="${esc(o.name)}"></label>
-       <div class="fld"><span>Tipo</span><div class="seg">${['simple','key','comp','multi'].map(t=>`<button data-kind="${t}" class="${o.kind===t?'on':''}">${KNAME[t]}</button>`).join('')}</div></div>`+
+    else if(k==='a'){const e=get(o.owner);const onRel=kind(o.owner)==='r';
+      h+=`<div class="psec"><h3>Attributo di ${esc(onRel?'«'+e.name+'»':dispEnt(e.name))}</h3><label class="fld"><span>Nome</span><input data-f="name" value="${esc(o.name)}"></label>`+
+       (onRel?`<p class="note">Sulle associazioni gli attributi sono sempre semplici.</p>`:`<div class="fld"><span>Tipo</span><div class="seg">${['simple','key','comp','multi'].map(t=>`<button data-kind="${t}" class="${o.kind===t?'on':''}">${KNAME[t]}</button>`).join('')}</div></div>`)+
        (o.kind==='comp'?`<label class="fld"><span>Sotto-attributi (uno per riga)</span><textarea data-f="subs">${esc((o.subs||[]).join('\n'))}</textarea></label>`:'')+
        `<div class="row"><button class="btn sm" data-a="labelreset"${o.lx==null?' disabled':''}>Rimetti il nome al suo posto</button><button class="btn sm" data-a="place">Posizione automatica</button><button class="btn sm danger" data-a="del">Elimina</button></div>
        <p class="note">Trascina il pallino per spostarlo, trascina il nome per spostare solo la scritta.</p></div>`;}
@@ -1029,26 +1042,115 @@ function legendDlg(){
   openModal(`<div class="dhead"><h2>Legenda dei simboli</h2><button class="xbtn" data-close aria-label="Chiudi">×</button></div><div class="dbody"><div class="leg">${items.map(i=>`<div>${i[2]}<b>${i[0]}</b><span>${i[1]}</span></div>`).join('')}</div></div>`,true);
 }
 
+/* ================= schema logico ================= */
+const LG=m=>m.logico||(m.logico={});
+let lgTab='schema';
+function logicoOf(sh){return toLogical(sh.m);}
+function sqlOf(sheets){const multi=sheets.length>1;
+  return sheets.map(sh=>(multi?`-- Foglio: ${sh.name}\n`:'')+toSql(logicoOf(sh),S.sqlDialect)).join('\n');}
+// riga «Tabella(campo, …)» come pezzi: grassetto per il nome, sottolineato per la chiave primaria, corsivo per le chiavi esterne
+function tableTokens(t){const out=[{t:t.name,b:1,k:t.key},{t:'('}];
+  t.cols.forEach((c,i)=>{if(i)out.push({t:', '});out.push({t:c.name,u:c.pk?1:0,i:c.fk?1:0,k:c.key});});out.push({t:')'});return out;}
+function tokensHtml(tk,edit){return tk.map(x=>{const txt=esc(x.t);if(!x.k)return txt;
+  let h=x.b?`<b>${txt}</b>`:txt;if(x.u)h=`<u>${h}</u>`;if(x.i)h=`<i>${h}</i>`;
+  return edit?`<span class="lg-n" data-ren="${esc(x.k)}" title="Clic per rinominare">${h}</span>`:h;}).join('');}
+function logicoPending(sheets){return sheets.some(sh=>logicoOf(sh).pendingIsa.length);}
+function logicoDlg(tab){if(tab)lgTab=tab;const sh=SH(),m=sh.m,L=logicoOf(sh);
+  const nameOf=id=>{const o=get(id,m);return o?dispEnt(o.name):'?';};
+  let body='';
+  const isaRow=(i,ask)=>`<div class="lg-isa"><div><b>Generalizzazione di ${esc(nameOf(i.parent))}</b> <small>(${i.children.map(c=>esc(nameOf(c))).join(', ')}${i.cov?' · ('+esc(i.cov)+')':''})</small></div>
+    <div class="seg">${Object.entries(STRADE).map(([k,v])=>`<button data-isa="${i.id}:${k}" class="${(m.logico&&m.logico.isa||{})[i.id]===k?'on':''}">${v}</button>`).join('')}</div>
+    ${ask?`<p class="note">Figlie nel padre: resta solo ${esc(nameOf(i.parent))} con anche gli attributi delle figlie. Padre nelle figlie: restano solo le figlie, con chiave e attributi del padre${i.cov&&i.cov[0]==='p'?' (la copertura è parziale: chi non è in nessuna figlia andrebbe perso)':''}. Associazioni 1:1: restano tutte, e ogni figlia ha come chiave quella del padre.</p>`:''}</div>`;
+  if(!m.ents.length)body=`<p class="note">Il foglio è vuoto: disegna prima il diagramma ER.</p>`;
+  else if(L.pendingIsa.length){
+    body=`<div class="warn"><span>Prima di tradurre: scegli come trattare ${L.pendingIsa.length===1?'la generalizzazione':'le generalizzazioni'}.</span></div>`+L.pendingIsa.map(i=>isaRow(i,true)).join('');
+  }else if(lgTab==='sql'){
+    body=`<div class="fld"><span>Database</span><div class="seg" id="lgDia">${Object.entries(DIALETTI).map(([k,v])=>`<button data-dia="${k}" class="${S.sqlDialect===k?'on':''}">${v}</button>`).join('')}</div></div>
+      <textarea class="code" id="lgSql" readonly>${esc(sqlOf([sh]))}</textarea>
+      <p class="note">I tipi dei campi si cambiano nella scheda Schema, sotto «Tipi dei campi».</p>`;
+  }else{
+    const V=vincoli(L),NN=obbligatorie(L);const chosen=m.isas.filter(i=>(m.logico&&m.logico.isa||{})[i.id]);
+    body=(L.problems.length?`<div class="warns">${L.problems.map(p=>`<div class="warn"><span>${esc(p)}</span></div>`).join('')}</div>`:'')+
+      `<div class="lg-box">${L.tables.map(t=>`<div class="lg-t">${tokensHtml(tableTokens(t),true)}</div>`).join('')}
+       ${V.length?`<div class="lg-v"><i>Vincoli di integrità referenziale:</i>${V.map(v=>`<div>${esc(v)}</div>`).join('')}</div>`:''}
+       ${NN.length?`<div class="lg-v"><i>Chiavi esterne obbligatorie (NOT NULL):</i><div>${NN.map(esc).join(', ')}</div></div>`:''}</div>
+      <p class="note">Chiave primaria <u>sottolineata</u>, chiave esterna in <i>corsivo</i>. Clic su un nome per cambiarlo (resta solo nello schema logico, il disegno non cambia).</p>`+
+      (L.unoAUno.length?`<div class="set"><h4>Associazioni 1:1: dove va la chiave esterna</h4>${L.unoAUno.map(u=>`<div class="lg-isa"><div><b>«${esc(u.relName)}»</b></div><div class="seg">${u.ents.map((e,k)=>`<button data-lato="${u.rel}:${e}" class="${u.side===e?'on':''}">In ${esc(u.names[k])}</button>`).join('')}</div></div>`).join('')}</div>`:'')+
+      (chosen.length?`<div class="set"><h4>Generalizzazioni</h4>${chosen.map(i=>isaRow(i,false)).join('')}</div>`:'')+
+      `<details class="lg-tipi"><summary>Tipi dei campi (per l'SQL)</summary>${L.tables.map(t=>`<div class="lg-tt"><b>${esc(t.name)}</b>${t.cols.map(c=>`<label><span>${esc(c.name)}</span><select data-tipo="${esc(c.key)}">${Object.entries(TIPI).map(([k,v])=>`<option value="${k}"${c.tipo===k?' selected':''}>${v}</option>`).join('')}</select></label>`).join('')}</div>`).join('')}</details>`;
+  }
+  const ready=m.ents.length&&!L.pendingIsa.length;
+  openModal(`<div class="dhead"><h2>Schema logico · ${esc(sh.name)}</h2><button class="xbtn" data-close aria-label="Chiudi">×</button></div>
+    <div class="dbody lg">${ready?`<div class="seg lg-tabs"><button data-lgtab="schema" class="${lgTab==='schema'?'on':''}">Schema</button><button data-lgtab="sql" class="${lgTab==='sql'?'on':''}">SQL</button></div>`:''}${body}</div>
+    <div class="dfoot">${ready?(lgTab==='sql'?`<button class="btn" id="lgDl">Scarica .sql</button><button class="btn primary" id="lgCopy">Copia SQL</button>`:`<button class="btn primary" id="lgCopy">Copia lo schema</button>`):''}<button class="btn" data-close>Chiudi</button></div>`,true);
+  const box=dlg.querySelector('.dbody');
+  box.onclick=ev=>{const b=ev.target.closest('button,[data-ren]');if(!b)return;const d=b.dataset;
+    if(d.lgtab){lgTab=d.lgtab;return logicoDlg();}
+    if(d.dia){S.sqlDialect=d.dia;save();return logicoDlg();}
+    if(d.isa){const[id,v]=d.isa.split(':');commit();(LG(m).isa=LG(m).isa||{})[id]=v;changed();return logicoDlg();}
+    if(d.lato){const[id,v]=d.lato.split(':');commit();(LG(m).lato=LG(m).lato||{})[id]=v;changed();return logicoDlg();}
+    if(d.ren!=null)renameLogico(b,d.ren);};
+  box.onchange=ev=>{const t=ev.target;if(!t.dataset.tipo)return;commit();(LG(m).tipi=LG(m).tipi||{})[t.dataset.tipo]=t.value;changed();};
+  const cp=$('#lgCopy');if(cp)cp.onclick=()=>lgTab==='sql'?copyText(sqlOf([sh]),null):copyText(
+    L.tables.map(t=>tableTokens(t).map(x=>x.t).join('')).join('\n')+'\n\n'+vincoli(L).join('\n'),
+    `<div style="font-family:Consolas,monospace">${L.tables.map(t=>`<div>${tokensHtml(tableTokens(t),false)}</div>`).join('')}<br><i>Vincoli di integrità referenziale:</i>${vincoli(L).map(v=>`<div>${esc(v)}</div>`).join('')}</div>`);
+  const dl=$('#lgDl');if(dl)dl.onclick=()=>{downloadBlob(new Blob([sqlOf([sh])],{type:'application/sql'}),(doc.title||'schema')+'.sql');toast('Salvato il file .sql');};
+}
+function renameLogico(span,key){const m=M();const old=span.textContent;const inp=document.createElement('input');inp.className='lg-in';inp.value=old;
+  inp.style.width=Math.max(4,old.length+1)+'ch';span.replaceWith(inp);inp.focus();inp.select();let done=false;
+  const end=ok=>{if(done)return;done=true;const v=inp.value.trim();
+    if(ok&&v!==old){commit();const n=LG(m).nomi=LG(m).nomi||{};if(v)n[key]=v;else delete n[key];changed();}logicoDlg();};
+  inp.addEventListener('keydown',ev=>{ev.stopPropagation();if(ev.key==='Enter')end(true);if(ev.key==='Escape')end(false);});
+  inp.addEventListener('blur',()=>end(true));}
+function copyText(text,html){
+  const ok=()=>toast('Copiato'),ko=()=>toast('Non riesco a copiare: seleziona e copia a mano');
+  try{if(html&&window.ClipboardItem){navigator.clipboard.write([new ClipboardItem({'text/plain':new Blob([text],{type:'text/plain'}),'text/html':new Blob([html],{type:'text/html'})})]).then(ok,()=>navigator.clipboard.writeText(text).then(ok,ko));}
+    else navigator.clipboard.writeText(text).then(ok,ko);}catch(e){ko();}}
+// pagine A4 con lo schema logico, per il PDF (carattere a spaziatura fissa: larghezza = 0,6 × dimensione)
+function logicoPagesSvg(sh){const L=logicoOf(sh);const FS=13,CW=FS*0.6,LH=22,X0=MARGIN+10,maxC=Math.floor((PAGE.w-2*MARGIN-20)/CW);
+  const lines=[];// ogni riga: lista di pezzi con colonna di partenza
+  L.tables.forEach(t=>{let line=[],col=0;const tk=tableTokens(t);
+    tk.forEach(x=>{const w=x.t.length;if(col+w>maxC&&x.t!==', '&&col>4){lines.push(line);line=[];col=4;}
+      line.push({...x,c:col});col+=w;});lines.push(line);});
+  const V=vincoli(L),NN=obbligatorie(L);
+  if(V.length){lines.push([]);lines.push([{t:'Vincoli di integrità referenziale:',i:1,c:0}]);V.forEach(v=>lines.push([{t:v,c:0}]));}
+  if(NN.length){lines.push([]);lines.push([{t:'Chiavi esterne obbligatorie (NOT NULL):',i:1,c:0}]);
+    let line=[],col=0;NN.forEach((n,i)=>{const t=n+(i<NN.length-1?', ':'');if(col+t.length>maxC){lines.push(line);line=[];col=0;}line.push({t,c:col});col+=t.length;});lines.push(line);}
+  const pages=[];let cur=[],y=0;const top=MARGIN+58,maxY=PAGE.h-MARGIN;
+  lines.forEach(l=>{if(top+y>maxY){pages.push(cur);cur=[];y=0;}cur.push({l,y:top+y});y+=LH;});pages.push(cur);
+  const title=(sh.title||sh.name);
+  return pages.map((pg,pi)=>{let b=`<rect x="0" y="0" width="${PAGE.w}" height="${PAGE.h}" fill="#fff"/>`+
+    `<text x="${PAGE.w/2}" y="${MARGIN+18}" text-anchor="middle" font-size="19" font-weight="bold" fill="#111">Schema logico${title?' – '+esc(title):''}${pages.length>1?` (${pi+1}/${pages.length})`:''}</text>`;
+    pg.forEach(({l,y})=>l.forEach(x=>{const xx=X0+x.c*CW;
+      b+=`<text x="${xx.toFixed(1)}" y="${y}" font-family="courier, monospace" font-size="${FS}"${x.b?' font-weight="bold"':''}${x.i?' font-style="italic"':''} fill="#111" xml:space="preserve">${esc(x.t)}</text>`;
+      if(x.u)b+=`<line x1="${xx.toFixed(1)}" y1="${y+3}" x2="${(xx+x.t.length*CW).toFixed(1)}" y2="${y+3}" stroke="#111" stroke-width="1"/>`;}));
+    return`<svg xmlns="http://www.w3.org/2000/svg" width="${PAGE.w}" height="${PAGE.h}" viewBox="0 0 ${PAGE.w} ${PAGE.h}" font-family="Helvetica, Arial, sans-serif">${b}</svg>`;});}
+
 function exportDlg(){
   const missing=doc.sheets.reduce((s,sh)=>s+sh.m.links.filter(l=>!l.card).length,0);
   openModal(`<div class="dhead"><h2>Esporta</h2><button class="xbtn" data-close aria-label="Chiudi">×</button></div>
   <div class="dbody">
    <label class="fld"><span>Nome del file</span><input id="exName" value="${esc(doc.title)}"></label>
-   <div class="set"><h4>Formato</h4><div class="seg" id="exFmt"><button data-f="pdf" class="on">PDF A4 orizzontale</button><button data-f="png">PNG</button><button data-f="svg">SVG</button><button data-f="json">.json</button></div></div>
+   <div class="set"><h4>Formato</h4><div class="seg" id="exFmt"><button data-f="pdf" class="on">PDF A4 orizzontale</button><button data-f="png">PNG</button><button data-f="svg">SVG</button><button data-f="sql">SQL</button><button data-f="json">.json</button></div></div>
    <div class="set"><h4>Fogli da esportare</h4>${doc.sheets.map((s,i)=>`<label class="chk"><input type="checkbox" data-exs="${i}"${i===doc.cur?' checked':''}><span>${esc(s.name)}<small>${s.m.ents.length} entità · ${s.m.rels.length} associazioni</small></span></label>`).join('')}</div>
+   <div class="set" id="exExtra"><h4>Pagine in più</h4><label class="chk"><input type="checkbox" id="exLog"><span>Schema logico<small>Una pagina dopo il disegno di ogni foglio, con tabelle e vincoli</small></span></label></div>
    ${missing?`<div class="warn"><span>Mancano ${missing} molteplicità. Nel PDF quei punti resteranno vuoti. Puoi esportare lo stesso.</span></div>`:''}
    <p class="note" id="exNote">Il PDF contiene il disegno vettoriale e, nascosti dentro, i dati del diagramma: riaprendolo con «Apri» torni a modificarlo. Ogni foglio scelto diventa una pagina A4.</p>
   </div><div class="dfoot"><button class="btn" id="exPrev">Anteprima</button><button class="btn primary" id="exGo">Esporta</button></div>`);
   let fmt='pdf';
-  $('#exFmt').onclick=ev=>{const b=ev.target.closest('[data-f]');if(!b)return;fmt=b.dataset.f;[...$('#exFmt').children].forEach(x=>x.classList.toggle('on',x===b));$('#exNote').textContent={pdf:'Il PDF contiene il disegno vettoriale e, nascosti dentro, i dati del diagramma: riaprendolo con «Apri» torni a modificarlo. Ogni foglio scelto diventa una pagina A4.',png:'Un\'immagine per ogni foglio scelto, ad alta risoluzione. Non si può riaprire per modificarla.',svg:'Un disegno vettoriale per ogni foglio scelto. Non si può riaprire per modificarlo.',json:'Tutti i fogli del diagramma in un file di testo: si riapre con «Apri».'}[fmt];};
+  $('#exFmt').onclick=ev=>{const b=ev.target.closest('[data-f]');if(!b)return;fmt=b.dataset.f;[...$('#exFmt').children].forEach(x=>x.classList.toggle('on',x===b));$('#exNote').textContent={pdf:'Il PDF contiene il disegno vettoriale e, nascosti dentro, i dati del diagramma: riaprendolo con «Apri» torni a modificarlo. Ogni foglio scelto diventa una pagina A4.',png:'Un\'immagine per ogni foglio scelto, ad alta risoluzione. Non si può riaprire per modificarla.',svg:'Un disegno vettoriale per ogni foglio scelto. Non si può riaprire per modificarlo.',json:'Tutti i fogli del diagramma in un file di testo: si riapre con «Apri».',sql:'Le istruzioni CREATE TABLE per '+DIALETTI[S.sqlDialect]+' (il database si cambia in Visualizza → Schema logico → SQL).'}[fmt];$('#exExtra').hidden=fmt!=='pdf';};
   $('#exPrev').onclick=()=>previewDlg();
   $('#exGo').onclick=async()=>{const name=($('#exName').value.trim()||'diagramma').replace(/[\\/:*?"<>|]+/g,'-');
     const idx=[...dlg.querySelectorAll('[data-exs]')].filter(x=>x.checked).map(x=>+x.dataset.exs);
     if(!idx.length)return toast('Scegli almeno un foglio');
+    const withLog=fmt==='pdf'&&$('#exLog').checked;
+    if((withLog||fmt==='sql')&&logicoPending(idx.map(i=>doc.sheets[i]))){const k=idx.find(i=>logicoOf(doc.sheets[i]).pendingIsa.length);
+      if(k!==doc.cur){doc.cur=k;sel.clear();render();fitView();}toast('Prima scegli come tradurre le generalizzazioni');return logicoDlg('schema');}
     const go=$('#exGo');go.disabled=true;go.textContent='Esporto…';
     try{
       if(fmt==='json'){downloadBlob(new Blob([docToJson(plainDoc())],{type:'application/json'}),name+'.json');}
-      else if(fmt==='pdf'){const bytes=await exportPdf(idx.map(i=>svgOf(doc.sheets[i])),encodeDoc(plainDoc()),doc.title||name);downloadBlob(new Blob([bytes],{type:'application/pdf'}),name+'.pdf');}
+      else if(fmt==='sql'){downloadBlob(new Blob([sqlOf(idx.map(i=>doc.sheets[i]))],{type:'application/sql'}),name+'.sql');}
+      else if(fmt==='pdf'){const bytes=await exportPdf(idx.flatMap(i=>[svgOf(doc.sheets[i]),...(withLog?logicoPagesSvg(doc.sheets[i]):[])]),encodeDoc(plainDoc()),doc.title||name);downloadBlob(new Blob([bytes],{type:'application/pdf'}),name+'.pdf');}
       else{for(const i of idx){const sh=doc.sheets[i],suf=idx.length>1?' - '+sh.name:'';
         if(fmt==='svg')downloadBlob(new Blob([svgOf(sh)],{type:'image/svg+xml'}),name+suf+'.svg');
         else downloadBlob(await svgToPngBlob(svgOf(sh),PAGE.w,PAGE.h,2),name+suf+'.png');}}
@@ -1176,7 +1278,7 @@ function renderCrumbs(){
   const ids=[...sel].filter(id=>get(id));let last='';
   if(ids.length===1){const o=get(ids[0]);const k=kind(ids[0]);
     const nm=k==='e'?dispEnt(o.name):k==='l'?'Collegamento':k==='i'?'Generalizzazione':k==='n'?'Commento':o.name;
-    if(k==='a'){const ow=get(o.owner);last=`${ICO.chev}<span>${esc(dispEnt(ow?ow.name:''))}</span>${ICO.chev}<span>${esc(o.name)}</span>`;}
+    if(k==='a'){const ow=get(o.owner);last=`${ICO.chev}<span>${esc(ow&&kind(ow.id)==='r'?ow.name:dispEnt(ow?ow.name:''))}</span>${ICO.chev}<span>${esc(o.name)}</span>`;}
     else last=`${ICO.chev}${ICO[k]||''}<span>${esc(nm)}</span>`;}
   else if(ids.length>1)last=`${ICO.chev}<span>${ids.length} elementi selezionati</span>`;
   $('#crumbs').innerHTML=`<span>${esc(doc.title||'Senza titolo')}</span>${ICO.chev}<span>${esc(SH().name)}</span>${last}`;
@@ -1249,6 +1351,7 @@ const CMD={
   'sheet.new':{l:'Nuovo foglio',c:'Inserisci',run:()=>{doc.sheets.push({id:uid('s'),name:`Foglio ${doc.sheets.length+1}`,title:'',m:emptyModel()});doc.cur=doc.sheets.length-1;sel.clear();save();render();fitView();}},
   'view.tools':{l:'Strumenti',c:'Visualizza',run:()=>{ui.view='tools';ui.side=true;applyUi();}},
   'view.outline':{l:'Struttura',c:'Visualizza',run:()=>{ui.view='outline';ui.side=true;applyUi();}},
+  'view.logico':{l:'Schema logico…',c:'Visualizza',run:()=>logicoDlg()},
   'view.problems':{l:'Problemi',c:'Visualizza',run:()=>{ui.view='problems';ui.side=true;if(isMobile())ui.panel=false;applyUi();}},
   'view.drive':{l:'Google Drive',c:'Visualizza',run:()=>{ui.view='drive';ui.side=true;if(isMobile())ui.panel=false;applyUi();}},
   'view.side':{l:'Mostra/nascondi barra laterale',c:'Visualizza',k:'Ctrl+B',run:()=>{ui.side=!ui.side;if(ui.side&&isMobile())ui.panel=false;applyUi();}},
@@ -1271,7 +1374,7 @@ const MENUS={
   file:['file.new','file.open','file.drive','-','file.export','file.print','-','file.settings'],
   edit:['edit.undo','edit.redo','-','edit.cut','edit.copy','edit.paste','edit.dup','edit.rename','edit.delete','-','edit.all','-','align.l','align.cx','align.r','align.t','align.cy','align.b','align.dh','align.dv','-','edit.arrange'],
   insert:['ins.ent','ins.rel','ins.isa','-','ins.simple','ins.key','ins.comp','ins.multi','-','ins.note','-','sheet.new'],
-  view:['cmd.palette','-','view.tools','view.outline','view.problems','view.drive','-','view.side','view.panel','-','zoom.in','zoom.out','zoom.fit','-','set.lines','set.mult','set.mode','set.warnov'],
+  view:['cmd.palette','-','view.logico','-','view.tools','view.outline','view.problems','view.drive','-','view.side','view.panel','-','zoom.in','zoom.out','zoom.fit','-','set.lines','set.mult','set.mode','set.warnov'],
   help:['help.legend','help.keys','help.sample','-','help.about']
 };
 const MTITLE={file:'File',edit:'Modifica',insert:'Inserisci',view:'Visualizza',help:'Aiuto'};
