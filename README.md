@@ -30,6 +30,9 @@ Si usa dal browser, senza installare niente e senza account.
   e associazioni incomplete, senza mai bloccarti.
 - **PDF A4 orizzontale vettoriale**: nitido in stampa, e **riapribile**: carichi il PDF
   e torni a modificare il diagramma. I tuoi diagrammi restano salvati nel browser.
+- **Schema logico e SQL**: traduce il diagramma in tabelle (chiavi primarie sottolineate,
+  chiavi esterne in corsivo, vincoli di integrità referenziale) e in `CREATE TABLE`
+  per MySQL o PostgreSQL. Puoi aggiungerlo come pagina in più nel PDF.
 - **Anche PNG, SVG e JSON**, più fogli nello stesso progetto.
 - **Sempre aggiornata**: si usa online dal browser, su computer e telefono.
 - **Interfaccia in stile editor di codice**: barra comandi, scorciatoie da tastiera
@@ -49,7 +52,6 @@ Si usa dal browser, senza installare niente e senza account.
 ## In arrivo
 
 - Salvataggio automatico su Google Drive
-- Schema logico e SQL generati dal diagramma
 - Interfaccia in inglese
 
 ## Licenza

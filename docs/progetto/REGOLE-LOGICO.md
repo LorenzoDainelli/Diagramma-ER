@@ -2,7 +2,7 @@
 
 Come ER Studio traduce un diagramma ER in schema logico. Le regole seguono il metodo
 spiegato a lezione (slide «La progettazione logica»), riscritto qui con parole nostre.
-Le voci segnate **[DA DECIDERE]** sono quelle che le slide lasciano aperte.
+Le scelte che le slide lasciano aperte sono in fondo, in «Scelte di ER Studio».
 
 ## Come si scrive lo schema
 
@@ -66,10 +66,17 @@ entità più gli attributi dell'associazione. Chiave primaria predefinita: tutte
 - Normalizzazione: si fa *dopo* la traduzione; ER Studio per ora non la controlla.
 - Codice SQL: le slide non lo trattano.
 
-## [DA DECIDERE]
+## Scelte di ER Studio
 
-1. Nome delle chiavi esterne.
-2. Strada predefinita per le generalizzazioni.
-3. Come mostrare la chiave primaria delle tabelle nate dalla ristrutturazione (sottolineata subito, oppure
-   indicata sotto come «chiave primaria naturale»).
-4. SQL sì/no e per quale database.
+1. **Nome delle chiavi esterne**: il nome dell'entità a cui puntano (es. `Transazione(…, Agenzia)`).
+   Se in una tabella due chiavi esterne puntano alla stessa entità, o l'associazione è ricorsiva,
+   si aggiunge il nome dell'associazione (es. `ComuneAbita`, `ComuneÈNato`).
+   Ogni nome si può cambiare con un clic nello schema logico; il disegno non cambia.
+2. **Generalizzazioni**: nessuna strada predefinita. Prima di tradurre, ER Studio chiede per ogni
+   generalizzazione: figlie nel padre, padre nelle figlie, oppure associazioni 1:1.
+3. **Associazioni 1:1**: la chiave esterna va dal lato con partecipazione obbligatoria
+   (se ce n'è uno solo); si può spostare dall'altro lato.
+4. **Chiave primaria delle tabelle nuove**: sottolineata subito.
+5. **SQL**: istruzioni `CREATE TABLE` per MySQL o PostgreSQL, a scelta. I tipi dei campi
+   sono proposti dal nome (data, numero, testo…) e si possono cambiare.
+6. **Attributi sulle associazioni**: solo semplici, come nelle slide.

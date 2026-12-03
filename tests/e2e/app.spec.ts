@@ -107,3 +107,35 @@ test('«Sistema tutto» dal tasto destro anche in modalità semplice', async ({ 
   await page.click('#menu [data-cmd="edit.arrange"]');
   await expect(page.locator('#menu')).toBeHidden();
 });
+
+test('schema logico: generalizzazione, rinomina, SQL e PDF', async ({ page }) => {
+  await cmd(page, 'view', 'view.logico');
+  // prima chiede come tradurre la generalizzazione
+  await expect(page.locator('.lg-box')).toHaveCount(0);
+  await page.click('[data-isa$=":uno"]');
+  const box = page.locator('.lg-box');
+  await expect(box).toContainText('Abitazione(CodImmobile, NumVani)');
+  await expect(box).toContainText('Transazione.Agenzia = Agenzia.CodAgenzia');
+  // rinomina una chiave esterna
+  await box.locator('div', { hasText: /^Transazione\(/ }).locator('[data-ren]', { hasText: /^Agenzia$/ }).click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('Filiale');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.lg-box')).toContainText('Transazione.Filiale = Agenzia.CodAgenzia');
+  // SQL MySQL e PostgreSQL
+  await page.click('[data-lgtab="sql"]');
+  await expect(page.locator('#lgSql')).toHaveValue(/CREATE TABLE Transazione[\s\S]*Filiale VARCHAR\(100\) NOT NULL/);
+  await page.click('[data-dia="postgresql"]');
+  await expect(page.locator('#lgSql')).toHaveValue(/NUMERIC\(10,2\)/);
+  await page.click('[data-close]');
+  const sql = await exportAs(page, 'sql');
+  expect(sql.name).toMatch(/\.sql$/);
+  expect(readFileSync(sql.path, 'utf8')).toContain('FOREIGN KEY (Filiale) REFERENCES Agenzia');
+  // PDF con la pagina dello schema logico: 2 pagine
+  await cmd(page, 'file', 'file.export');
+  await page.check('#exLog');
+  const dl = page.waitForEvent('download');
+  await page.click('#exGo');
+  const pdf = await PDFDocument.load(readFileSync((await (await dl).path())!));
+  expect(pdf.getPageCount()).toBe(2);
+});

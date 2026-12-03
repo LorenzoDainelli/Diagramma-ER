@@ -258,3 +258,22 @@ textarea.code{font:12px/1.5 var(--f-mono);min-height:220px;width:100%;border:1px
   .grid2{grid-template-columns:1fr}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+/* schema logico */
+.dbody.lg .lg-tabs{margin-bottom:12px}
+.lg-box{font-family:Consolas,"Cascadia Mono",Menlo,monospace;font-size:13.5px;line-height:1.7;background:var(--side);border:1px solid var(--border);border-radius:4px;padding:12px 14px;margin-bottom:8px;overflow-x:auto}
+.lg-t{white-space:normal;word-break:break-word}
+.lg-n{cursor:pointer;border-radius:3px;padding:0 1px}
+.lg-n:hover{background:var(--hover);outline:1px dashed var(--accent)}
+.lg-in{font:inherit;padding:0 3px;border:1px solid var(--accent);border-radius:3px;min-width:4ch}
+.lg-v{margin-top:10px}
+.lg-v>i{display:block;color:var(--muted)}
+.lg-isa{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--border)}
+.lg-isa .note{flex-basis:100%;margin:0}
+.lg-isa small{color:var(--muted)}
+.lg-tipi{margin-top:10px}
+.lg-tipi summary{cursor:pointer;font-weight:600;padding:6px 0}
+.lg-tt{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:4px 14px;padding:6px 0 10px;border-bottom:1px solid var(--border)}
+.lg-tt>b{grid-column:1/-1}
+.lg-tt label{display:flex;justify-content:space-between;gap:8px;align-items:center;font-size:12.5px}
+.lg-tt select{font:inherit;max-width:130px}
+#lgSql{min-height:320px}
