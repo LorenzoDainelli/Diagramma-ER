@@ -178,3 +178,22 @@ test('le entità si spostano liberamente, anche da sole sul foglio', async ({ pa
   expect(Math.abs(x - 120)).toBeLessThan(15);
   expect(Math.abs(y - 70)).toBeLessThan(15);
 });
+
+test('«Sistema tutto» con le linee ad angolo retto: niente incroci né linee sovrapposte', async ({ page }) => {
+  await page.evaluate(() => {
+    const d = JSON.parse(localStorage.getItem('erstudio') || '{}');
+    d.S = { ...(d.S || {}), lineStyle: 'rette' };
+    localStorage.setItem('erstudio', JSON.stringify(d));
+  });
+  await page.waitForTimeout(2200); // il salvataggio automatico non deve sovrascrivere
+  await page.evaluate(() => {
+    const d = JSON.parse(localStorage.getItem('erstudio') || '{}');
+    d.S = { ...(d.S || {}), lineStyle: 'rette' };
+    localStorage.setItem('erstudio', JSON.stringify(d));
+  });
+  await page.reload();
+  await expect(page.locator('#sbLines')).toContainText('angolo');
+  await page.click('#cv', { button: 'right', position: { x: 20, y: 20 } });
+  await page.click('#menu [data-cmd="edit.arrange"]');
+  await expect(page.locator('#toast')).toContainText('senza incroci');
+});

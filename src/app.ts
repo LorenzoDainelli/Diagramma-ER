@@ -125,6 +125,9 @@ function linkGeo(l,m){
     const a=exitPt(e.x+px*off,e.y+py*off,ux,uy,(x,y)=>inRect(x,y,e,es));
     const b=exitPt(r.x+px*off,r.y+py*off,-ux,-uy,(x,y)=>inRh(x,y,r,rs));
     pts=[a,b];d=`M${a[0].toFixed(1)} ${a[1].toFixed(1)}L${b[0].toFixed(1)} ${b[1].toFixed(1)}`;
+  }else if(n===1&&(()=>{const R=elbowRoute(l,m,e,es,r,rs);if(!R)return false;pts=R;return true;})()){
+    const f=p=>`${p[0].toFixed(1)} ${p[1].toFixed(1)}`;
+    d=S.lineStyle==='rette'||pts.length===2?'M'+pts.map(f).join('L'):pts.length===3?`M${f(pts[0])}Q${f(pts[1])} ${f(pts[2])}`:`M${f(pts[0])}C${f(pts[1])} ${f(pts[2])} ${f(pts[3])}`;
   }else{
     let a,b;
     if(Math.abs(dx)>=Math.abs(dy)){
@@ -141,6 +144,55 @@ function linkGeo(l,m){
   }
   return{pts,d,e,r};
 }
+// linee ad angolo: un solo gomito, dal lato dell'entità rivolto all'associazione fino al vertice del rombo.
+// Più linee sullo stesso lato partono da punti diversi; il lato da cui esce la generalizzazione si evita.
+function isaBlocked(e,m){const b=new Set();m.isas.forEach(i=>{const g=isaGeo(i,m);if(!g)return;
+  if(i.parent===e.id)b.add(g.down?'bottom':'top');if(i.children.includes(e.id))b.add(g.down?'top':'bottom');});return b;}
+// percorso ad angolo retto tra entità e rombo: si provano tutte le uscite dall'entità e tutti i vertici del rombo,
+// con uno o due gomiti, e si tiene quello che non passa sopra altri elementi (poi il più corto, con meno gomiti)
+const routeCache=new Map();
+function routeSig(m){let h='';for(const o of m.ents)h+=o.id+o.x+','+o.y+(o.w||'')+(o.h||'')+o.name+';';for(const o of m.rels)h+=o.id+o.x+','+o.y+o.name+';';
+  for(const i of m.isas)h+=i.parent+i.children.join()+';';return h+S.lineStyle+S.caseName;}
+function routeCands(e,es,r,rs,side,off,bl){
+  const out=[];const sides=side?[side]:['left','right','top','bottom'].filter(x=>!bl.has(x));
+  const V={left:[[r.x-rs.w/2,r.y],'h',1],right:[[r.x+rs.w/2,r.y],'h',-1],top:[[r.x,r.y-rs.h/2],'v',1],bottom:[[r.x,r.y+rs.h/2],'v',-1]};
+  for(const sd of sides){const hor=sd==='left'||sd==='right';const sg=sd==='right'||sd==='bottom'?1:-1;
+    const A=hor?[e.x+sg*es.w/2,e.y+off]:[e.x+off,e.y+sg*es.h/2];
+    for(const vk in V){const[B,ax,dir]=V[vk];// dir: verso in cui si viaggia entrando nel vertice
+      if(hor&&ax==='h'){ // uscita e arrivo orizzontali
+        if(sg!==dir)continue;if(sg*(B[0]-A[0])<16)continue;
+        if(Math.abs(A[1]-B[1])<1){out.push({sd,vk,p:[A,B]});continue;}
+        if(Math.abs(A[1]-r.y)<rs.h*0.45&&sg*(r.x-A[0])>rs.w/2){out.push({sd,p:[A,[r.x-sg*(rs.w/2)*(1-Math.abs(A[1]-r.y)/(rs.h/2)),A[1]]],vk,str:1});}
+        for(const xm of[A[0]+(B[0]-A[0])*0.5,A[0]+sg*18,A[0]+sg*30,B[0]-sg*18,A[0]+(B[0]-A[0])*0.25,A[0]+(B[0]-A[0])*0.75])if(sg*(xm-A[0])>=14&&sg*(B[0]-xm)>=14)out.push({sd,vk,p:[A,[xm,A[1]],[xm,B[1]],B]});}
+      else if(!hor&&ax==='v'){
+        if(sg!==dir)continue;if(sg*(B[1]-A[1])<16)continue;
+        if(Math.abs(A[0]-B[0])<1){out.push({sd,vk,p:[A,B]});continue;}
+        if(Math.abs(A[0]-r.x)<rs.w*0.45&&sg*(r.y-A[1])>rs.h/2){out.push({sd,p:[A,[A[0],r.y-sg*(rs.h/2)*(1-Math.abs(A[0]-r.x)/(rs.w/2))]],str:1});}
+        for(const ym of[A[1]+(B[1]-A[1])*0.5,A[1]+sg*18,A[1]+sg*30,B[1]-sg*18,A[1]+(B[1]-A[1])*0.25,A[1]+(B[1]-A[1])*0.75])if(sg*(ym-A[1])>=14&&sg*(B[1]-ym)>=14)out.push({sd,vk,p:[A,[A[0],ym],[B[0],ym],B]});}
+      else if(hor){ // esce in orizzontale, entra in verticale: un gomito
+        if(sg*(B[0]-A[0])<10)continue;if(dir*(B[1]-A[1])<10)continue;out.push({sd,vk,p:[A,[B[0],A[1]],B]});}
+      else{if(sg*(B[1]-A[1])<10)continue;if(dir*(B[0]-A[0])<10)continue;out.push({sd,vk,p:[A,[A[0],B[1]],B]});}}}
+  return out;}
+function routeScore(c,e,r,m){let hit=0;const inset=(o)=>{const b=nodeBox(o,0);return{x1:b.x1+3,y1:b.y1+3,x2:b.x2-3,y2:b.y2-3};};
+  const P=c.p;for(const o of m.ents.concat(m.rels)){const b=o===e||o===r?inset(o):nodeBox(o,4);for(let k=0;k+1<P.length;k++)if(segBox(P[k],P[k+1],b)){hit++;break;}}
+  let len=0;for(let k=0;k+1<P.length;k++)len+=Math.abs(P[k+1][0]-P[k][0])+Math.abs(P[k+1][1]-P[k][1]);
+  return hit*10000+(P.length-2)*60+len*0.2;}
+function bestRoute(l,m,side,off){const e=get(l.ent,m),r=get(l.rel,m);if(!e||!r)return null;const es=eSize(e),rs=rSize(r);
+  const cs=routeCands(e,es,r,rs,side,off,isaBlocked(e,m));if(!cs.length&&side)return null;
+  // due linee della stessa associazione non entrano dallo stesso vertice (sembrerebbero una linea sola)
+  const used=new Set();for(const x of m.links){if(x===l)break;if(x.rel===l.rel&&x.ent!==l.ent){const v=linkPick(x,m);if(v)used.add(v.vk);}}
+  let best=null,bs=Infinity;for(const c of cs){const sc=routeScore(c,e,r,m)+(used.has(c.vk)?5000:0);if(sc<bs){bs=sc;best=c;}}return best;}
+
+function linkPick(l,m){const k=routeSig(m)+'|s|'+l.id;if(routeCache.has(k))return routeCache.get(k);
+  if(routeCache.size>20000)routeCache.clear();const b=bestRoute(l,m,null,0);routeCache.set(k,b);return b;}
+function linkSide(l,m){const b=linkPick(l,m);return b?b.sd:null;}
+function elbowRoute(l,m,e,es,r,rs){
+  const side=linkSide(l,m);if(!side)return null;const hor=side==='left'||side==='right';
+  const k=routeSig(m)+'|r|'+l.id;if(routeCache.has(k))return routeCache.get(k);
+  const mine=m.links.filter(x=>x.ent===l.ent&&linkSide(x,m)===side).map(x=>({x,o:get(x.rel,m)})).filter(q=>q.o)
+    .sort((p,q)=>(hor?p.o.y-q.o.y:p.o.x-q.o.x)||(p.x.id<q.x.id?-1:1));
+  const n=mine.length,j=mine.findIndex(q=>q.x===l),len=hor?es.h:es.w;const sp=Math.min(16,(len-12)/Math.max(1,n));const off=(j-(n-1)/2)*sp;
+  const b=bestRoute(l,m,side,off);const pts=b?b.p:null;routeCache.set(k,pts);return pts;}
 function perpUp(ux,uy){let px=-uy,py=ux;if(py>0.01||(Math.abs(py)<=0.01&&px>0)){px=-px;py=-py;}return[px,py];}
 function multPos(g){
   const pts=g.pts;
@@ -690,9 +742,11 @@ function sceneObstacles(m,skipAttrs){ // scatole e linee già presenti sul fogli
   const boxes=[],segs=[];
   m.ents.forEach(e=>{const s=eSize(e);boxes.push({x1:e.x-s.w/2,y1:e.y-s.h/2,x2:e.x+s.w/2,y2:e.y+s.h/2,id:e.id});});
   m.rels.forEach(r=>{const s=rSize(r);boxes.push({x1:r.x-s.w/2,y1:r.y-s.h/2,x2:r.x+s.w/2,y2:r.y+s.h/2,id:r.id});});
-  m.links.forEach(l=>{const e=get(l.ent,m),r=get(l.rel,m);if(e&&r)segs.push({p:[e.x,e.y],q:[r.x,r.y],ent:e.id});});
-  m.isas.forEach(i=>{const g=isaGeo(i,m);if(!g)return;segs.push({p:[g.p.x,g.p.y],q:[g.p.x,g.by],ent:g.p.id});segs.push({p:[g.x1,g.by],q:[g.x2,g.by]});
-    g.cs.forEach(c=>segs.push({p:[c.x,g.by],q:[c.x,c.y],ent:c.id}));});
+  // le linee come sono disegnate (dal bordo, con i gomiti) e le molteplicità accanto
+  m.links.forEach(l=>{const g=linkGeo(l,m);if(!g)return;for(let k=0;k+1<g.pts.length;k++)segs.push({p:g.pts[k],q:g.pts[k+1],link:l.id});
+    if(l.card){const c=multPos(g);boxes.push({x1:c[0]-9,y1:c[1]-10,x2:c[0]+9,y2:c[1]+8,id:'card:'+l.id});}});
+  m.isas.forEach(i=>{const g=isaGeo(i,m);if(!g)return;segs.push({p:[g.p.x,g.pEdge],q:[g.p.x,g.by]});segs.push({p:[g.x1,g.by],q:[g.x2,g.by]});
+    g.cs.forEach((c,k)=>segs.push({p:[c.x,g.by],q:[c.x,g.cEdge[k]]}));});
   m.attrs.forEach(a=>{if(skipAttrs&&skipAttrs.has(a.id))return;const g=attrGeo(a,m);if(!g)return;const b=attrLabelBox(a,g.P,g.ux,g.uy,eSize(g.e));b.attr=a.id;boxes.push(b);segs.push({p:g.s,q:g.P,attr:a.id});});
   m.notes.forEach(n=>{if(skipAttrs&&skipAttrs.has(n.id))return;const g=noteGeo(n,m);if(g&&g.x!=null){const b=noteBox(n,g.x,g.y);b.note=n.id;boxes.push(b);}});
   return{boxes,segs};
@@ -714,7 +768,7 @@ function entSides(e,m){ // lati dell'entità da cui escono linee
   const occ={top:0,right:0,bottom:0,left:0};const es=oSize(e);
   const mark=(x,y)=>{const dx=x-e.x,dy=y-e.y;if(Math.abs(dx)/(es.w/2+1)>=Math.abs(dy)/(es.h/2+1))occ[dx>=0?'right':'left']++;else occ[dy>=0?'bottom':'top']++;};
   if(kind(e.id)==='r'){m.links.filter(l=>l.rel===e.id).forEach(l=>{const en=get(l.ent,m);if(en)mark(en.x,en.y);});return occ;}
-  m.links.filter(l=>l.ent===e.id).forEach(l=>{const r=get(l.rel,m);if(r)mark(r.x,r.y);});
+  m.links.filter(l=>l.ent===e.id).forEach(l=>{const r=get(l.rel,m);if(!r)return;const sd=S.lineStyle!=='dritte'&&linkSide(l,m);if(sd)occ[sd]++;else mark(r.x,r.y);});
   m.isas.forEach(i=>{const g=isaGeo(i,m);if(!g)return;if(i.parent===e.id)occ[g.down?'bottom':'top']++;if(i.children.includes(e.id))occ[g.down?'top':'bottom']++;});
   return occ;}
 function attrSide(e,a){const es=oSize(e);return Math.abs(a.dx)/(es.w/2+1)>=Math.abs(a.dy)/(es.h/2+1)?(a.dx>=0?'right':'left'):(a.dy>=0?'bottom':'top');}
@@ -737,14 +791,25 @@ function placeAttrs(e,list,m){ // attributi sui lati liberi, in ordine, aggancia
     const vert=s==='top'||s==='bottom';
     const sp=vert?Math.max(60,...mine.map(a=>lw(a)+16)):Math.max(30,...mine.map(a=>a.kind==='comp'?16+15*(a.subs||[]).length:30));
     mine.forEach((a,i)=>{const t=occ[s]?(i%2?1:-1)*(Math.floor(i/2)+1)*Math.max(sp*0.7,vert?50:34):(i-(mine.length-1)/2)*sp;
-      for(let out=0;out<5;out++){const d=40+out*20;
-        let dx=vert?t:(s==='right'?es.w/2+d:-es.w/2-d),dy=vert?(s==='top'?-es.h/2-d:es.h/2+d):t;
-        dx=snapv(e.x+dx)-e.x;dy=snapv(e.y+dy)-e.y;
-        const P=[e.x+dx,e.y+dy];const L=Math.hypot(dx,dy)||1;const box=attrLabelBox(a,P,dx/L,dy/L,es);
-        const hit=ob.boxes.some(b=>b.id!==e.id&&boxHit(box,b,4)>0)||ob.segs.some(sg=>sg.ent!==e.id&&segBox(sg.p,sg.q,box));
-        a.dx=dx;a.dy=dy;a.lx=null;a.ly=null;if(skip.has(a.id))a.man=false;
-        if(!hit){ob.boxes.push(box);break;}}});});
+      const tries=[];for(let out=0;out<5;out++){const d=40+out*20;
+        tries.push([vert?t:(s==='right'?es.w/2+d:-es.w/2-d),vert?(s==='top'?-es.h/2-d:es.h/2+d):t]);}
+      // se sul lato scelto non c'è posto, si cerca tutto intorno (anche negli angoli)
+      const around=[];for(let k=0;k<24;k++){const an=k*Math.PI/12;for(const d of[40,60,80,105]){const c=Math.cos(an),sn=Math.sin(an);
+        around.push([c*(es.w/2+d)*1.0,sn*(es.h/2+d)]);}}
+      let best=null,bs=Infinity;
+      for(const[i0,cand]of[...tries,...around].entries()){const dx=snapv(e.x+cand[0])-e.x,dy=snapv(e.y+cand[1])-e.y;
+        const sc=attrSpotBad(a,dx,dy,e,es,ob)*1000+(i0<tries.length?i0:20+Math.hypot(dx,dy)/10);
+        if(sc<bs){bs=sc;best=[dx,dy];}if(sc<5)break;}
+      a.dx=best[0];a.dy=best[1];a.lx=null;a.ly=null;if(skip.has(a.id))a.man=false;
+      const P=[e.x+a.dx,e.y+a.dy],L=Math.hypot(a.dx,a.dy)||1;ob.boxes.push(attrLabelBox(a,P,a.dx/L,a.dy/L,es));
+      ob.segs.push({p:kind(e.id)==='r'?bRh(e,es,P[0],P[1]):bRect(e,es,P[0],P[1]),q:P,attr:a.id});});});
 }
+// quante cose tocca un attributo messo in (dx,dy): la sua etichetta e la sua stanghetta
+function attrSpotBad(a,dx,dy,e,es,ob){const P=[e.x+dx,e.y+dy],L=Math.hypot(dx,dy)||1;const box=attrLabelBox(a,P,dx/L,dy/L,es);
+  const S0=kind(e.id)==='r'?bRh(e,es,P[0],P[1]):bRect(e,es,P[0],P[1]);let n=0;
+  ob.boxes.forEach(b=>{if(b.id===e.id)return;if(boxHit(box,b,4)>0)n++;else if(segBox(S0,P,{x1:b.x1-2,y1:b.y1-2,x2:b.x2+2,y2:b.y2+2}))n++;});
+  ob.segs.forEach(sg=>{if(sg.attr===a.id)return;if(segBox(sg.p,sg.q,box))n++;else if(segX(S0,P,sg.p,sg.q)!=null)n++;});
+  return n;}
 function autoPlace(e,a){placeAttrs(e,[a]);}
 function relayoutAttrs(e,m){m=m||M();placeAttrs(e,m.attrs.filter(a=>a.owner===e.id),m);}
 // dopo uno spostamento o un nuovo collegamento: ridispone solo gli attributi automatici che ora danno fastidio
@@ -766,17 +831,28 @@ function neighbours(ids,m){m=m||M();const out=new Set();ids.forEach(id=>{const k
   return out;}
 
 /* ---- "Sistema tutto": disposizione dell'intero foglio ---- */
+// tratti delle linee come vengono disegnate (con le linee ad angolo: i gomiti veri)
+function linkSegs(l,m){const e=get(l.ent,m),r=get(l.rel,m);if(!e||!r)return[];if(S.lineStyle==='dritte')return[[[e.x,e.y],[r.x,r.y]]];
+  const g=linkGeo(l,m);const out=[];for(let k=0;k+1<g.pts.length;k++)out.push([g.pts[k],g.pts[k+1]]);return out;}
+// due tratti orizzontali (o verticali) uno sopra l'altro
+function segOverlap(a,b,c,d){const H=(p,q)=>Math.abs(p[1]-q[1])<1,V=(p,q)=>Math.abs(p[0]-q[0])<1;
+  if(H(a,b)&&H(c,d)&&Math.abs(a[1]-c[1])<4)return Math.min(Math.max(a[0],b[0]),Math.max(c[0],d[0]))-Math.max(Math.min(a[0],b[0]),Math.min(c[0],d[0]))>6;
+  if(V(a,b)&&V(c,d)&&Math.abs(a[0]-c[0])<4)return Math.min(Math.max(a[1],b[1]),Math.max(c[1],d[1]))-Math.max(Math.min(a[1],b[1]),Math.min(c[1],d[1]))>6;
+  return false;}
 function layoutCrossings(m){const S=[];
-  m.links.forEach(l=>{const e=get(l.ent,m),r=get(l.rel,m);if(e&&r)S.push([[e.x,e.y],[r.x,r.y],l.ent,l.rel]);});
+  m.links.forEach(l=>linkSegs(l,m).forEach(([p,q])=>S.push([p,q,l.ent,l.rel,l.id])));
   // generalizzazione come è disegnata: gambo dal padre, barra, una gamba per figlia
   m.isas.forEach(i=>{const g=isaGeo(i,m);if(!g)return;S.push([[g.p.x,g.p.y],[g.p.x,g.by],g.p.id,i.id]);if(g.x2>g.x1)S.push([[g.x1,g.by],[g.x2,g.by],i.id,i.id]);
     g.cs.forEach(c=>S.push([[c.x,g.by],[c.x,c.y],c.id,i.id]));});
-  let n=0;for(let i=0;i<S.length;i++)for(let j=i+1;j<S.length;j++){const a=S[i],b=S[j];if(a[2]===b[2]||a[2]===b[3]||a[3]===b[2]||a[3]===b[3])continue;if(segX(a[0],a[1],b[0],b[1]))n++;}
+  let n=0;for(let i=0;i<S.length;i++)for(let j=i+1;j<S.length;j++){const a=S[i],b=S[j];if(a[4]&&a[4]===b[4])continue;
+    if(segOverlap(a[0],a[1],b[0],b[1])){n++;continue;}
+    if(a[2]===b[2]||a[2]===b[3]||a[3]===b[2]||a[3]===b[3])continue;if(segX(a[0],a[1],b[0],b[1]))n++;}
   return n;}
 function nodeBox(o,pad){const s=kind(o.id)==='e'?eSize(o):rSize(o);return{x1:o.x-s.w/2-pad,y1:o.y-s.h/2-pad,x2:o.x+s.w/2+pad,y2:o.y+s.h/2+pad};}
 function layoutBad(m){ // incroci + linee che passano sopra elementi + elementi sovrapposti
   let bad=layoutCrossings(m)*1000;const all=[...m.ents,...m.rels];
-  m.links.forEach(l=>{const e=get(l.ent,m),r=get(l.rel,m);if(!e||!r)return;all.forEach(o=>{if(o===e||o===r)return;if(segBox([e.x,e.y],[r.x,r.y],nodeBox(o,4)))bad+=900;});});
+  m.links.forEach(l=>{const e=get(l.ent,m),r=get(l.rel,m);if(!e||!r)return;const sg=linkSegs(l,m);
+    all.forEach(o=>{if(o===e||o===r)return;if(sg.some(([p,q])=>segBox(p,q,nodeBox(o,4))))bad+=900;});});
   for(let i=0;i<all.length;i++)for(let j=i+1;j<all.length;j++)if(boxHit(nodeBox(all[i],14),nodeBox(all[j],14),0)>0)bad+=900;
   // la barra di una generalizzazione non deve passare sopra altri elementi
   m.isas.forEach(i=>{const g=isaGeo(i,m);if(!g)return;all.forEach(o=>{if(o===g.p||g.cs.includes(o))return;
@@ -813,7 +889,17 @@ function gridArrange(m,startId,dirs){ // entità e associazioni su una griglia: 
           if(pos[O]){const p=pos[O];
             if(p.r===r&&Math.abs(p.c-c)===2&&free((p.c+c)/2,r)){put(R,(p.c+c)/2,r);continue;}
             if(p.c===c&&Math.abs(p.r-r)===2&&free(c,(p.r+r)/2)){put(R,c,(p.r+r)/2);continue;}
-            const mc=Math.round((p.c+c)/2),mr=Math.round((p.r+r)/2);put(R,...(free(mc,mr)?[mc,mr]:nearFree(mc,mr)));continue;}
+            // entità lontane o non allineate: tra le celle libere intorno, quella con le due linee più sgombre
+            // (un gomito al massimo per linea); a parità, la più vicina al punto di mezzo
+            const occ=(x,y)=>{const v=cell.get(K(x,y));return v==null?0:v==='#'?0.6:1;};
+            const run=(x1,y1,x2,y2)=>{let n=0;const st=Math.max(Math.abs(x2-x1),Math.abs(y2-y1));for(let k=1;k<st;k++)n+=occ(x1+Math.sign(x2-x1)*k,y1+Math.sign(y2-y1)*k);return n;};
+            const diag=(x1,y1,x2,y2)=>{let n=0;const st=Math.max(Math.abs(x2-x1),Math.abs(y2-y1))*3;const seen=new Set();
+              for(let k=1;k<st;k++){const x=Math.round(x1+(x2-x1)*k/st),y=Math.round(y1+(y2-y1)*k/st);const kk=x+','+y;if(seen.has(kk)||(x===x1&&y===y1)||(x===x2&&y===y2))continue;seen.add(kk);n+=occ(x,y);}return n+0.4;};
+            const path=(x1,y1,x2,y2)=>x1===x2||y1===y2?run(x1,y1,x2,y2):S.lineStyle==='dritte'?diag(x1,y1,x2,y2):Math.min(run(x1,y1,x2,y1)+run(x2,y1,x2,y2)+occ(x2,y1),run(x1,y1,x1,y2)+run(x1,y2,x2,y2)+occ(x1,y2))+0.4;
+            const mc=Math.round((p.c+c)/2),mr=Math.round((p.r+r)/2);let best=null,bs=Infinity;
+            for(let dy=-4;dy<=4;dy++)for(let dx=-6;dx<=6;dx++){const x=mc+dx,y=mr+dy;if(!free(x,y))continue;
+              const sc=path(c,r,x,y)+path(x,y,p.c,p.r)+0.08*(Math.abs(dx)+Math.abs(dy));if(sc<bs){bs=sc;best=[x,y];}}
+            put(R,...(best||nearFree(mc,mr)));continue;}
           let ok=false;
           for(const[dx,dy]of dirs)if(free(c+dx,r+dy)&&free(c+2*dx,r+2*dy)){put(R,c+dx,r+dy);put(O,c+2*dx,r+2*dy);q.push(O);ok=true;break;}
           if(!ok)for(const[dx,dy]of dirs)if(free(c+dx,r+dy)){put(R,c+dx,r+dy);let k=3;while(!free(c+k*dx,r+k*dy)&&k<30)k++;put(O,c+k*dx,r+k*dy);q.push(O);ok=true;break;}
