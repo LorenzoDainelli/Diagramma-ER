@@ -153,3 +153,28 @@ test('draw.io: esporta e riapri', async ({ page }) => {
   expect(again).toEqual(ids);
   await expect(page.locator('#fileName')).toHaveValue('Agenzie immobiliari');
 });
+
+test('le entità si spostano liberamente, anche da sole sul foglio', async ({ page }) => {
+  const drag = async (sel: string, dx: number, dy: number) => {
+    const b = (await page.locator(sel).boundingBox())!;
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.mouse.down();
+    for (let i = 1; i <= 8; i++) await page.mouse.move(b.x + b.width / 2 + dx * i / 8, b.y + b.height / 2 + dy * i / 8);
+    await page.mouse.up();
+    const a = (await page.locator(sel).boundingBox())!;
+    return [a.x - b.x, a.y - b.y];
+  };
+  // nel diagramma di esempio: si sposta solo l'entità trascinata
+  const other = (await page.locator('#cv [data-id="e_ag"]').boundingBox())!;
+  const [mx, my] = await drag('#cv [data-id="e_im"]', 60, 40);
+  expect(Math.abs(mx - 60)).toBeLessThan(15);
+  expect(Math.abs(my - 40)).toBeLessThan(15);
+  expect((await page.locator('#cv [data-id="e_ag"]').boundingBox())!.x).toBeCloseTo(other.x, 0);
+  // da sola su un foglio bianco
+  await newBlank(page);
+  await page.click('#palette [data-tool="ent"]');
+  await page.keyboard.press('Enter');
+  const [x, y] = await drag('#cv [data-id^="e_"]', 120, 70);
+  expect(Math.abs(x - 120)).toBeLessThan(15);
+  expect(Math.abs(y - 70)).toBeLessThan(15);
+});
