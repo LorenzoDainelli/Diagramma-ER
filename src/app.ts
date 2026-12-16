@@ -142,7 +142,7 @@ function linkGeo(l,m){
       d=S.lineStyle==='rette'?`M${a}L${a[0]} ${my}L${b[0]} ${my}L${b}`:`M${a}C${a[0]} ${my} ${b[0]} ${my} ${b}`;
     }
   }
-  return{pts,d,e,r};
+  return{pts,d,e,r,l,m};
 }
 // linee ad angolo: un solo gomito, dal lato dell'entità rivolto all'associazione fino al vertice del rombo.
 // Più linee sullo stesso lato partono da punti diversi; il lato da cui esce la generalizzazione si evita.
@@ -176,7 +176,10 @@ function routeCands(e,es,r,rs,side,off,bl){
 function routeScore(c,e,r,m){let hit=0;const inset=(o)=>{const b=nodeBox(o,0);return{x1:b.x1+3,y1:b.y1+3,x2:b.x2-3,y2:b.y2-3};};
   const P=c.p;for(const o of m.ents.concat(m.rels)){const b=o===e||o===r?inset(o):nodeBox(o,4);for(let k=0;k+1<P.length;k++)if(segBox(P[k],P[k+1],b)){hit++;break;}}
   let len=0;for(let k=0;k+1<P.length;k++)len+=Math.abs(P[k+1][0]-P[k][0])+Math.abs(P[k+1][1]-P[k][1]);
-  return hit*10000+(P.length-2)*60+len*0.2;}
+  let near=0;for(const o of m.ents.concat(m.rels)){if(o===e||o===r)continue;const b=nodeBox(o,12);for(let k=0;k+1<P.length;k++)if(segBox(P[k],P[k+1],b)){near++;break;}}
+  const sl=(i,j)=>Math.abs(P[j][0]-P[i][0])+Math.abs(P[j][1]-P[i][1]);
+  const short=(P.length>2&&sl(0,1)<28?1:0)+(P.length>2&&sl(P.length-2,P.length-1)<22?1:0);
+  return hit*10000+near*150+short*110+(P.length-2)*60+len*0.2;}
 function bestRoute(l,m,side,off){const e=get(l.ent,m),r=get(l.rel,m);if(!e||!r)return null;const es=eSize(e),rs=rSize(r);
   const cs=routeCands(e,es,r,rs,side,off,isaBlocked(e,m));if(!cs.length&&side)return null;
   // due linee della stessa associazione non entrano dallo stesso vertice (sembrerebbero una linea sola)
@@ -191,11 +194,32 @@ function elbowRoute(l,m,e,es,r,rs){
   const k=routeSig(m)+'|r|'+l.id;if(routeCache.has(k))return routeCache.get(k);
   const mine=m.links.filter(x=>x.ent===l.ent&&linkSide(x,m)===side).map(x=>({x,o:get(x.rel,m)})).filter(q=>q.o)
     .sort((p,q)=>(hor?p.o.y-q.o.y:p.o.x-q.o.x)||(p.x.id<q.x.id?-1:1));
-  const n=mine.length,j=mine.findIndex(q=>q.x===l),len=hor?es.h:es.w;const sp=Math.min(16,(len-12)/Math.max(1,n));const off=(j-(n-1)/2)*sp;
+  const n=mine.length,j=mine.findIndex(q=>q.x===l),len=hor?es.h:es.w;const sp=Math.min(16,(len-12)/Math.max(1,n));let off=(j-(n-1)/2)*sp;
+  // se un rombo è proprio di fronte, la sua linea resta dritta e le altre si spostano di lato (niente scalini)
+  if(n>1){const lim=len/2-6;let ai=-1,av=Infinity;mine.forEach((q,i)=>{const v=hor?q.o.y-e.y:q.o.x-e.x;if(Math.abs(v)<=lim&&Math.abs(v)<Math.abs(av)){av=v;ai=i;}});
+    if(ai>=0){const P=mine.map((q,i)=>av+(i-ai)*sp);const hi=Math.max(...P)-lim,lo=-lim-Math.min(...P);const sh=hi>0?-hi:lo>0?lo:0;off=P[j]+sh;}}
   const b=bestRoute(l,m,side,off);const pts=b?b.p:null;routeCache.set(k,pts);return pts;}
 function perpUp(ux,uy){let px=-uy,py=ux;if(py>0.01||(Math.abs(py)<=0.01&&px>0)){px=-px;py=-py;}return[px,py];}
+// molteplicità vicino all'entità: si prova prima il lato «lontano» dalle altre linee dello stesso lato
+// (così due linee vicine non hanno i numeri uno sopra l'altro), poi altre distanze e l'altro lato,
+// scartando le posizioni sopra altre linee o altri elementi
 function multPos(g){
   const pts=g.pts;
+  if(S.multPos==='entita'&&g.l&&g.m&&pts.length>=2){const m=g.m,own=m.attrs.filter(x=>x.owner===g.e.id),k=routeSig(m)+'|c|'+g.l.id+own.map(x=>x.dx+','+x.dy).join(';');if(routeCache.has(k))return routeCache.get(k);
+    const a=pts[0],b=pts[1];const L=Math.hypot(b[0]-a[0],b[1]-a[1])||1;const ux=(b[0]-a[0])/L,uy=(b[1]-a[1])/L;
+    let[px,py]=perpUp(ux,uy);
+    if(Math.abs(uy)<0.01&&Math.abs(a[1]-g.e.y)>2){px=0;py=Math.sign(a[1]-g.e.y);}
+    else if(Math.abs(ux)<0.01&&Math.abs(a[0]-g.e.x)>2){px=Math.sign(a[0]-g.e.x);py=0;}
+    const segs=[];m.links.forEach(x=>{if(x===g.l)return;const h=linkGeo(x,m);if(!h)return;for(let i=0;i+1<h.pts.length;i++)segs.push([h.pts[i],h.pts[i+1]]);});
+    own.forEach(x=>{const ag=attrGeo(x,m);if(ag)segs.push([bRect(g.e,eSize(g.e),ag.P[0],ag.P[1]),ag.P]);});
+    const nodes=m.ents.concat(m.rels).filter(o=>o!==g.e&&o!==g.r).map(o=>nodeBox(o,1));
+    const ts=[...new Set([Math.min(22,L*.45),Math.min(32,L-9),Math.min(14,L*.6)].filter(t=>t>4).map(Math.round))];
+    let best=null,bs=Infinity;
+    for(const sg of[1,-1])for(let ti=0;ti<ts.length;ti++){const t=ts[ti];const c=[a[0]+ux*t+sg*px*11,a[1]+uy*t+sg*py*11];
+      const box={x1:c[0]-6,y1:c[1]-9,x2:c[0]+6,y2:c[1]+6};let bad=0;
+      for(const[p,q]of segs)if(segBox(p,q,box))bad++;for(const nb of nodes)if(!(box.x2<nb.x1||box.x1>nb.x2||box.y2<nb.y1||box.y1>nb.y2))bad++;
+      const sc=bad*100+(sg<0?3:0)+ti;if(sc<bs){bs=sc;best=c;}}
+    routeCache.set(k,best);return best;}
   if(S.multPos==='entita'){
     const a=pts[0],b=pts[1];const L=Math.hypot(b[0]-a[0],b[1]-a[1])||1;const ux=(b[0]-a[0])/L,uy=(b[1]-a[1])/L;
     const t=Math.min(22,L*.45);const[px,py]=perpUp(ux,uy);return[a[0]+ux*t+px*11,a[1]+uy*t+py*11];
@@ -806,7 +830,7 @@ function placeAttrs(e,list,m){ // attributi sui lati liberi, in ordine, aggancia
       const tries=[];for(let out=0;out<5;out++){const d=40+out*20;
         tries.push([vert?t:(s==='right'?es.w/2+d:-es.w/2-d),vert?(s==='top'?-es.h/2-d:es.h/2+d):t]);}
       // se sul lato scelto non c'è posto, si cerca tutto intorno (anche negli angoli)
-      const around=[];for(let k=0;k<24;k++){const an=k*Math.PI/12;for(const d of[40,60,80,105]){const c=Math.cos(an),sn=Math.sin(an);
+      const around=[];for(let k=0;k<24;k++){const an=k*Math.PI/12;for(const d of[40,60,80,105,135,170]){const c=Math.cos(an),sn=Math.sin(an);
         around.push([c*(es.w/2+d)*1.0,sn*(es.h/2+d)]);}}
       let best=null,bs=Infinity;
       for(const[i0,cand]of[...tries,...around].entries()){const dx=snapv(e.x+cand[0])-e.x,dy=snapv(e.y+cand[1])-e.y;
@@ -819,8 +843,9 @@ function placeAttrs(e,list,m){ // attributi sui lati liberi, in ordine, aggancia
 // quante cose tocca un attributo messo in (dx,dy): la sua etichetta e la sua stanghetta
 function attrSpotBad(a,dx,dy,e,es,ob){const P=[e.x+dx,e.y+dy],L=Math.hypot(dx,dy)||1;const box=attrLabelBox(a,P,dx/L,dy/L,es);
   const S0=kind(e.id)==='r'?bRh(e,es,P[0],P[1]):bRect(e,es,P[0],P[1]);let n=0;
-  ob.boxes.forEach(b=>{if(b.id===e.id)return;if(boxHit(box,b,4)>0)n++;else if(segBox(S0,P,{x1:b.x1-2,y1:b.y1-2,x2:b.x2+2,y2:b.y2+2}))n++;});
-  ob.segs.forEach(sg=>{if(sg.attr===a.id)return;if(segBox(sg.p,sg.q,box))n++;else if(segX(S0,P,sg.p,sg.q)!=null)n++;});
+  // pesi: un'etichetta sopra un'entità, un rombo o un'altra etichetta è il caso peggiore; una stanghetta che sfiora è il meno grave
+  ob.boxes.forEach(b=>{if(b.id===e.id)return;if(boxHit(box,b,4)>0)n+=b.attr||b.note?3:4;else if(segBox(S0,P,{x1:b.x1-2,y1:b.y1-2,x2:b.x2+2,y2:b.y2+2}))n+=1;});
+  ob.segs.forEach(sg=>{if(sg.attr===a.id)return;if(segBox(sg.p,sg.q,box))n+=2;else if(segX(S0,P,sg.p,sg.q)!=null)n+=sg.attr?1:2;});
   return n;}
 function autoPlace(e,a){placeAttrs(e,[a]);}
 function relayoutAttrs(e,m){m=m||M();placeAttrs(e,m.attrs.filter(a=>a.owner===e.id),m);}
