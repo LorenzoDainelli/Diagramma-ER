@@ -79,6 +79,11 @@
         <svg id="cv" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Foglio del diagramma ER"></svg>
         <div id="hint" hidden></div>
         <div id="banner" hidden></div>
+        <div class="zoomctl" id="zoomctl" role="group" aria-label="Zoom">
+          <button data-z="-" title="Riduci (Ctrl −)" aria-label="Riduci">−</button>
+          <button data-z="fit" title="Adatta alla finestra (Ctrl 0)" aria-label="Adatta alla finestra"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg></button>
+          <button data-z="+" title="Ingrandisci (Ctrl +)" aria-label="Ingrandisci">+</button>
+        </div>
         <input id="ed" hidden aria-label="Modifica nome">
         <div id="pop" hidden></div>
       </div>
@@ -101,8 +106,8 @@
       <button class="si hide-m" data-cmd="set.lines" id="sbLines" title="Forma delle linee"></button>
       <button class="si hide-m" data-cmd="set.mult" id="sbMult" title="Posizione della molteplicità"></button>
       <button class="si hide-m" data-cmd="set.mode" id="sbMode" title="Modalità"></button>
-      <button class="si" data-z="-" aria-label="Riduci">−</button><button class="si" data-z="fit" id="zv" title="Adatta il foglio">100%</button><button class="si" data-z="+" aria-label="Ingrandisci">+</button>
-      <span class="si hide-m">A4 orizzontale</span>
+      <button class="si" data-z="-" aria-label="Riduci">−</button><button class="si" data-z="fit" id="zv" title="Adatta alla finestra">100%</button><button class="si" data-z="+" aria-label="Ingrandisci">+</button>
+      <button class="si hide-m" data-cmd="file.export" id="sbPrint">Stampa: A4 orizzontale</button>
     </div>
   </footer>
 </div>

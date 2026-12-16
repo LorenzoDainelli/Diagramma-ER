@@ -197,3 +197,35 @@ test('«Sistema tutto» con le linee ad angolo retto: niente incroci né linee s
   await page.click('#menu [data-cmd="edit.arrange"]');
   await expect(page.locator('#toast')).toContainText('senza incroci');
 });
+
+test('foglio di lavoro senza limiti: la pagina si sceglie in stampa', async ({ page }) => {
+  // l'esempio sta nell'A4 così com'è
+  await expect(page.locator('#sbPrint')).toHaveText('Stampa: A4 orizzontale');
+  // un'entità portata ben fuori dall'A4 resta dove la lasci
+  const sel = '#cv [data-id="e_im"]';
+  const b = (await page.locator(sel).boundingBox())!;
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i++) await page.mouse.move(b.x + b.width / 2 + 60 * i, b.y + b.height / 2);
+  await page.mouse.up();
+  const a = (await page.locator(sel).boundingBox())!;
+  expect(Math.abs(a.x - b.x - 600)).toBeLessThan(15);
+  // in stampa il disegno viene adattato alla pagina, e lo dice
+  await expect(page.locator('#sbPrint')).toContainText('al ');
+  // pulsanti dello zoom sul foglio
+  const z = await page.locator('#zv').innerText();
+  await page.click('#zoomctl [data-z="-"]');
+  await expect(page.locator('#zv')).not.toHaveText(z);
+  await page.click('#zoomctl [data-z="fit"]');
+  // A3 verticale nel PDF
+  await cmd(page, 'file', 'file.export');
+  await page.click('#exPf [data-pf="a3"]');
+  await page.click('#exPo [data-po="p"]');
+  await expect(page.locator('#exScale')).toContainText('A3 verticale');
+  const dl = page.waitForEvent('download');
+  await page.click('#exGo');
+  const pdf = await PDFDocument.load(readFileSync((await (await dl).path())!), { ignoreEncryption: true });
+  const { width, height } = pdf.getPage(0).getSize();
+  expect(Math.round(width)).toBe(842);
+  expect(Math.round(height)).toBe(1191);
+});

@@ -277,3 +277,11 @@ textarea.code{font:12px/1.5 var(--f-mono);min-height:220px;width:100%;border:1px
 .lg-tt label{display:flex;justify-content:space-between;gap:8px;align-items:center;font-size:12.5px}
 .lg-tt select{font:inherit;max-width:130px}
 #lgSql{min-height:320px}
+
+.zoomctl{position:absolute;right:12px;bottom:12px;display:flex;flex-direction:column;background:var(--menu);border:1px solid var(--border);border-radius:6px;box-shadow:var(--shadow);overflow:hidden;z-index:5}
+.zoomctl button{width:34px;height:32px;display:grid;place-items:center;background:none;border:0;color:var(--fg);font-size:18px;line-height:1;cursor:pointer}
+.zoomctl button+button{border-top:1px solid var(--border)}
+.zoomctl button:hover{background:var(--menu-sel);color:var(--menu-sel-ink)}
+.zoomctl svg{width:15px;height:15px}
+.statusbar .warnc{color:#ffd57a}
+@media (max-width:760px){.zoomctl{bottom:84px;right:8px}}
