@@ -28,7 +28,7 @@ let seq=1; const uid=p=>p+'_'+(seq++).toString(36)+Math.random().toString(36).sl
 
 const DEF_SETTINGS={
   caseName:'upper', multPos:'entita', lineStyle:'dritte', colors:'bn', triangle:true, ternary:true,
-  showPage:true, autoFit:true, header:false,
+  showPage:true, autoFit:false, printFmt:'a4', printOrient:'auto', header:false,
   headerFields:[{l:'Nome',v:''},{l:'Classe',v:''},{l:'Data',v:new Date().toLocaleDateString('it-IT')}],
   lang:'it', advanced:false, attrMode:'entrambi', assocMode:'trascina', camel:true,
   keys:{ent:'e',rel:'a',isa:'g',simple:'t',key:'k',comp:'c',multi:'m',note:'n'},
@@ -359,24 +359,50 @@ function contentSvg(m,exp){
         X+=`<g data-handle="link" data-for="${id}" style="cursor:crosshair"><circle cx="${hx}" cy="${hy}" r="13" fill="transparent"/><circle cx="${hx}" cy="${hy}" r="9" fill="#2160e0"/><path d="M${hx-4} ${hy}h8M${hx} ${hy-4}v8" stroke="#fff" stroke-width="1.8"/></g>`;}}}
   return L+I+A+E+R+N+X+W;
 }
-function paperBox(sh){const top=MARGIN+(sh.title?34:0)+(S.header&&!sh.title?22:0);return{x:MARGIN,y:top,w:PAGE.w-2*MARGIN,h:PAGE.h-MARGIN-top};}
+function paperBoxP(sh,P){const top=MARGIN+(sh.title?34:0)+(S.header&&!sh.title?22:0);return{x:MARGIN,y:top,w:P.w-2*MARGIN,h:P.h-MARGIN-top};}
+function paperBox(sh){return paperBoxP(sh,PAGE);}
+/* ================= pagina di stampa =================
+   Il foglio di lavoro non ha limiti. La pagina si sceglie quando si stampa: se il disegno sta già nell'A4
+   orizzontale così com'è, esce identico allo schermo; altrimenti viene centrato e, se serve, ridotto. */
+const PAGES={a4:{w:1123,h:794},a3:{w:1588,h:1123}};
+const FMT_NAME={a4:'A4',a3:'A3'};
+function pageDims(fmt,or){const p=PAGES[fmt]||PAGES.a4;return or==='p'?{w:p.h,h:p.w}:{w:p.w,h:p.h};}
+function printLayout(sh,fmt,orient){fmt=fmt||S.printFmt||'a4';orient=orient||S.printOrient||'auto';
+  const m=sh.m,b=bbox(m);const W=b&&{x1:b.x1*m.k+m.tx,y1:b.y1*m.k+m.ty,x2:b.x2*m.k+m.tx,y2:b.y2*m.k+m.ty};
+  const one=or=>{const P=pageDims(fmt,or),A=paperBoxP(sh,P);
+    const res=(s,ox,oy,asIs)=>({fmt,or,P,s,ox,oy,asIs,pct:Math.round(s*(m.k||1)*100),name:`${FMT_NAME[fmt]} ${or==='p'?'verticale':'orizzontale'}`});
+    if(!W)return res(1,0,0,true);
+    if(fmt==='a4'&&or==='l'&&W.x1>=A.x-1&&W.y1>=A.y-1&&W.x2<=A.x+A.w+1&&W.y2<=A.y+A.h+1)return res(1,0,0,true);
+    const bw=Math.max(1,W.x2-W.x1),bh=Math.max(1,W.y2-W.y1),s=Math.min(1,A.w/bw,A.h/bh);
+    return res(s,A.x+(A.w-bw*s)/2-W.x1*s,A.y+(A.h-bh*s)/2-W.y1*s,false);};
+  if(orient==='l'||orient==='p')return one(orient);
+  const L=one('l'),P=one('p');return P.s>L.s+0.02?P:L;}
+const SMALL_PCT=70;
+function pageDeco(sh,P){let s='';
+  if(sh.title)s+=`<text x="${P.w/2}" y="${MARGIN+18}" text-anchor="middle" font-size="19" font-weight="700" fill="#111">${esc(sh.title)}</text>`;
+  if(S.header){const t=S.headerFields.filter(f=>f.l||f.v).map(f=>`${f.l}: ${f.v||'________'}`).join('     ');
+    s+=`<text x="${P.w-MARGIN}" y="${MARGIN+(sh.title?-4:10)}" text-anchor="end" font-size="11" fill="#333">${esc(t)}</text>`;}
+  return s;}
+let VIS={x:-2000,y:-2000,w:6000,h:5000};
 function pageSvg(sh,exp){
   const m=sh.m;let s='';
-  if(!exp){
-    if(S.showPage){s+=`<rect x="4" y="6" width="${PAGE.w}" height="${PAGE.h}" fill="#000" opacity=".08" rx="2"/><rect x="0" y="0" width="${PAGE.w}" height="${PAGE.h}" fill="#fff"/>`;
-      s+=`<rect x="0" y="0" width="${PAGE.w}" height="${PAGE.h}" fill="url(#grid)"/>`;
-      s+=`<rect x="${MARGIN}" y="${MARGIN}" width="${PAGE.w-2*MARGIN}" height="${PAGE.h-2*MARGIN}" fill="none" stroke="#9db4e6" stroke-dasharray="3 4" stroke-width=".8"/>`;}
-    else s+=`<rect x="-4000" y="-4000" width="9000" height="9000" fill="#fff"/><rect x="-4000" y="-4000" width="9000" height="9000" fill="url(#grid)"/>`;
-  }else s+=`<rect x="0" y="0" width="${PAGE.w}" height="${PAGE.h}" fill="#fff"/>`;
-  if(sh.title)s+=`<text x="${PAGE.w/2}" y="${MARGIN+18}" text-anchor="middle" font-size="19" font-weight="700" fill="#111">${esc(sh.title)}</text>`;
-  if(S.header){const t=S.headerFields.filter(f=>f.l||f.v).map(f=>`${f.l}: ${f.v||'________'}`).join('     ');
-    s+=`<text x="${PAGE.w-MARGIN}" y="${MARGIN+(sh.title?-4:10)+ (sh.title?0:0)}" text-anchor="end" font-size="11" fill="#333">${esc(t)}</text>`;}
+  if(!exp){ // foglio di lavoro senza limiti; la pagina di stampa è solo una guida
+    const v=VIS;s+=`<rect x="${v.x}" y="${v.y}" width="${v.w}" height="${v.h}" fill="#fff"/><rect x="${v.x}" y="${v.y}" width="${v.w}" height="${v.h}" fill="url(#grid)"/>`;
+    const L=printLayout(sh),P=L.P,i=1/L.s;
+    s+=`<g transform="translate(${(-L.ox*i).toFixed(2)} ${(-L.oy*i).toFixed(2)}) scale(${i.toFixed(4)})" pointer-events="none">`;
+    if(S.showPage){const small=L.pct<SMALL_PCT;
+      s+=`<rect x="0" y="0" width="${P.w}" height="${P.h}" fill="none" stroke="${small?'#d97706':'#8aa3d6'}" stroke-width="${(1.2*L.s/V.k).toFixed(2)}"/>`;
+      s+=`<rect x="${MARGIN}" y="${MARGIN}" width="${P.w-2*MARGIN}" height="${P.h-2*MARGIN}" fill="none" stroke="#9db4e6" stroke-dasharray="3 4" stroke-width=".8"/>`;
+      s+=`<text data-pagelabel="1" x="0" y="${(-7*L.s/V.k).toFixed(1)}" font-size="${(12*L.s/V.k).toFixed(1)}" fill="${small?'#b45309':'#5b7bc4'}">Pagina di stampa: ${L.name}${L.pct!==100?` · al ${L.pct}%`:''}${small?' · testo piccolo, prova A3':''}</text>`;}
+    s+=pageDeco(sh,P)+`</g>`;
+  }else s+=`<rect x="0" y="0" width="${PAGE.w}" height="${PAGE.h}" fill="#fff"/>`+pageDeco(sh,PAGE);
   s+=`<g transform="translate(${m.tx.toFixed(2)} ${m.ty.toFixed(2)}) scale(${m.k.toFixed(4)})">${contentSvg(m,exp)}${exp?'':`<g pointer-events="none">${S.warnOverlay?warnOverlaySvg(m):''}${guidesSvg()+temp}</g>`}</g>`;
   return s;
 }
 function guidesSvg(){return guides.map(g=>g.v?`<line x1="${g.v}" y1="-3000" x2="${g.v}" y2="3000" stroke="#e11d48" stroke-width="1" stroke-dasharray="4 3"/>`:`<line x1="-3000" y1="${g.h}" x2="3000" y2="${g.h}" stroke="#e11d48" stroke-width="1" stroke-dasharray="4 3"/>`).join('');}
 const DEFS=`<defs><pattern id="grid" width="${GRID}" height="${GRID}" patternUnits="userSpaceOnUse"><circle cx="0.5" cy="0.5" r="0.6" fill="#c9d2e3"/></pattern></defs>`;
 function renderCanvas(){
+  {const r=cv.getBoundingClientRect(),pad=200/V.k;VIS={x:-V.x/V.k-pad,y:-V.y/V.k-pad,w:(r.width||1200)/V.k+2*pad,h:(r.height||800)/V.k+2*pad};}
   cv.innerHTML=DEFS+`<g transform="translate(${V.x.toFixed(1)} ${V.y.toFixed(1)}) scale(${V.k.toFixed(4)})">${pageSvg(SH(),false)}</g>`;
   $('#zv').textContent=Math.round(V.k*100)+'%';
 }
@@ -390,7 +416,7 @@ function changed(){fit();save();render();}
 function undo(){const h=hist.pop();if(!h)return toast('Niente da annullare');fut.push({sh:h.sh,s:JSON.stringify(doc.sheets[h.sh].m)});doc.cur=h.sh;doc.sheets[h.sh].m=JSON.parse(h.s);sel.clear();closePop();save();render();checkOverflow();}
 function redo(){const h=fut.pop();if(!h)return toast('Niente da ripetere');hist.push({sh:h.sh,s:JSON.stringify(doc.sheets[h.sh].m)});doc.cur=h.sh;doc.sheets[h.sh].m=JSON.parse(h.s);sel.clear();closePop();save();render();checkOverflow();}
 
-/* ================= adatta al foglio A4 ================= */
+/* ================= posizione del disegno ================= */
 function bbox(m){let x1=1e9,y1=1e9,x2=-1e9,y2=-1e9;const add=(x,y)=>{x1=Math.min(x1,x);y1=Math.min(y1,y);x2=Math.max(x2,x);y2=Math.max(y2,y);};
   m.ents.forEach(e=>{const s=eSize(e);add(e.x-s.w/2,e.y-s.h/2);add(e.x+s.w/2,e.y+s.h/2);});
   m.rels.forEach(r=>{const s=rSize(r);add(r.x-s.w/2,r.y-s.h/2);add(r.x+s.w/2,r.y+s.h/2);});
@@ -400,32 +426,16 @@ function bbox(m){let x1=1e9,y1=1e9,x2=-1e9,y2=-1e9;const add=(x,y)=>{x1=Math.min
   m.isas.forEach(i=>{const g=isaGeo(i,m);if(g)add(g.p.x+40,g.by);});
   return x1>x2?null:{x1,y1,x2,y2};}
 let bannerDismissed=false;
+// Il foglio di lavoro non ha limiti: niente rimpicciolimenti né muri. Solo «Sistema tutto» mette il disegno
+// al centro dell'A4 (alla stessa grandezza); se non ci sta, in stampa viene adattato alla pagina.
 function fit(force){
-  const sh=SH(),m=sh.m;const b=bbox(m);const A=paperBox(sh);
-  if(!b){m.k=1;m.tx=0;m.ty=0;checkOverflow();return;}
-  if(!S.autoFit&&!force){checkOverflow();return;}
-  const oldK=m.k;const bw=b.x2-b.x1,bh=b.y2-b.y1;
-  if(force){ // «Rimpicciolisci» e «Sistema tutto»: al centro del foglio, ridotto solo se non ci sta
-    const k=Math.min(1,A.w/bw,A.h/bh);m.k=k;m.tx=A.x+(A.w-bw*k)/2-b.x1*k;m.ty=A.y+(A.h-bh*k)/2-b.y1*k;}
-  else{ // a ogni modifica: si tocca solo ciò che esce dal foglio, così gli elementi restano dove li metti
-    const k=Math.min(m.k||1,A.w/bw,A.h/bh);
-    if(k<m.k){const cx=(b.x1+b.x2)/2*m.k+m.tx,cy=(b.y1+b.y2)/2*m.k+m.ty;m.k=k;m.tx=cx-(b.x1+b.x2)/2*k;m.ty=cy-(b.y1+b.y2)/2*k;}
-    const X1=b.x1*m.k+m.tx,X2=b.x2*m.k+m.tx,Y1=b.y1*m.k+m.ty,Y2=b.y2*m.k+m.ty;
-    if(X1<A.x)m.tx+=A.x-X1;else if(X2>A.x+A.w)m.tx-=X2-(A.x+A.w);
-    if(Y1<A.y)m.ty+=A.y-Y1;else if(Y2>A.y+A.h)m.ty-=Y2-(A.y+A.h);}
-  if(m.k<oldK-0.01&&!force)toast(`Ho rimpicciolito il diagramma al ${Math.round(m.k*100)}% per farlo stare nell'A4. Puoi spegnerlo nelle Impostazioni.`);
-  checkOverflow();
+  const sh=SH(),m=sh.m;const b=bbox(m);
+  if(!b){m.k=1;m.tx=0;m.ty=0;return;}
+  if(!force)return;
+  const A=paperBox(sh),k=m.k||1,bw=b.x2-b.x1,bh=b.y2-b.y1;m.k=k;
+  m.tx=A.x+(A.w-bw*k)/2-b.x1*k;m.ty=A.y+(A.h-bh*k)/2-b.y1*k;
 }
-function checkOverflow(){
-  const sh=SH(),m=sh.m,b=bbox(m),A=paperBox(sh),bn=$('#banner');
-  if(!b||S.autoFit){bn.hidden=true;return;}
-  const X=x=>x*m.k+m.tx,Y=y=>y*m.k+m.ty;
-  const fits=X(b.x1)>=A.x-1&&Y(b.y1)>=A.y-1&&X(b.x2)<=A.x+A.w+1&&Y(b.y2)<=A.y+A.h+1;
-  if(fits){bannerDismissed=false;bn.hidden=true;return;}
-  if(bannerDismissed){bn.hidden=true;return;}
-  bn.innerHTML=`<span class="grow"><b>Il diagramma esce dal foglio A4.</b> Nel PDF la parte fuori verrebbe tagliata.</span><button class="btn primary sm" data-b="fit">Rimpicciolisci per farlo stare</button><button class="btn sm" data-b="keep">Lascia così</button>`;
-  bn.hidden=false;
-}
+function checkOverflow(){$('#banner').hidden=true;}
 $('#banner').addEventListener('click',ev=>{const b=ev.target.closest('[data-b]');if(!b)return;
   if(b.dataset.b==='fit'){commit();fit(true);save();render();}else{bannerDismissed=true;$('#banner').hidden=true;}});
 
@@ -524,8 +534,10 @@ function toModel(cx,cy){const[wx,wy]=toWorld(cx,cy);const m=M();return[(wx-m.tx)
 function toScreen(x,y){const m=M(),r=cv.getBoundingClientRect();return[(x*m.k+m.tx)*V.k+V.x+r.left,(y*m.k+m.ty)*V.k+V.y+r.top];}
 function viewCenter(){const r=cv.getBoundingClientRect();return toModel(r.left+r.width/2,r.top+r.height/2);}
 function fitView(){const r=stage.getBoundingClientRect();const pad=window.innerWidth<760?16:40;
-  const k=Math.min((r.width-pad*2)/PAGE.w,(r.height-pad*2)/PAGE.h);V.k=Math.max(.15,k);V.x=(r.width-PAGE.w*V.k)/2;V.y=(r.height-PAGE.h*V.k)/2;renderCanvas();}
-function zoomAt(f,cx,cy){const r=cv.getBoundingClientRect();const k=Math.max(.15,Math.min(4,V.k*f));const px=cx-r.left,py=cy-r.top;
+  // la pagina di stampa contiene sempre tutto il disegno: si adatta quella alla finestra
+  const L=printLayout(SH()),fx=-L.ox/L.s,fy=-L.oy/L.s-24,fw=L.P.w/L.s,fh=L.P.h/L.s+24;
+  const k=Math.min((r.width-pad*2)/fw,(r.height-pad*2)/fh);V.k=Math.max(.05,Math.min(4,k));V.x=(r.width-fw*V.k)/2-fx*V.k;V.y=(r.height-fh*V.k)/2-fy*V.k;renderCanvas();}
+function zoomAt(f,cx,cy){const r=cv.getBoundingClientRect();const k=Math.max(.05,Math.min(4,V.k*f));const px=cx-r.left,py=cy-r.top;
   V.x=px-(px-V.x)*(k/V.k);V.y=py-(py-V.y)*(k/V.k);V.k=k;renderCanvas();if(!pop.hidden)closePop();}
 
 /* ================= interazione sul foglio ================= */
@@ -1084,7 +1096,9 @@ function settingsDlg(){
    </div>
    <div class="grid2">
     <div class="set"><h4>Simboli</h4>${c('triangle','Triangolino del verso di lettura','Dentro il rombo, punta verso l\'oggetto del verbo')}${c('ternary','Associazioni ternarie','Un rombo collegato a tre entità')}</div>
-    <div class="set"><h4>Foglio A4</h4>${c('showPage','Mostra il bordo del foglio A4')}${c('autoFit','Adatta da solo al foglio','A ogni modifica rimpicciolisce il diagramma se esce dall\'A4')}</div>
+    <div class="set"><h4>Stampa e PDF</h4>${c('showPage','Mostra la pagina di stampa','Un riquadro su ciò che finisce nel PDF. Il foglio di lavoro non ha limiti')}
+      <label class="fld"><span>Formato</span></label>${r('printFmt',S.printFmt,[['a4','A4'],['a3','A3']])}
+      <label class="fld"><span>Orientamento</span></label>${r('printOrient',S.printOrient,[['auto','Automatico'],['l','Orizzontale'],['p','Verticale']])}</div>
     <div class="set"><h4>Nomi</h4>${c('camel','Converti in CamelCase','«data di nascita» diventa DataNascita, «Città» diventa Citta')}</div>
     <div class="set"><h4>Interfaccia</h4>${c('advanced','Modalità avanzata','Mostra Allinea e Distribuisci')}${c('warnOverlay','Avvisi sopra gli elementi','Un fumetto con il problema sopra l\'entità, l\'associazione o la linea. Non finisce nel PDF')}
       <label class="fld"><span>Lingua</span><select data-sel="lang"><option value="it"${S.lang==='it'?' selected':''}>Italiano</option><option value="en"${S.lang==='en'?' selected':''}>English (in arrivo)</option></select></label></div>
@@ -1236,14 +1250,24 @@ function exportDlg(){
   openModal(`<div class="dhead"><h2>Esporta</h2><button class="xbtn" data-close aria-label="Chiudi">×</button></div>
   <div class="dbody">
    <label class="fld"><span>Nome del file</span><input id="exName" value="${esc(doc.title)}"></label>
-   <div class="set"><h4>Formato</h4><div class="seg" id="exFmt"><button data-f="pdf" class="on">PDF A4 orizzontale</button><button data-f="png">PNG</button><button data-f="svg">SVG</button><button data-f="sql">SQL</button><button data-f="drawio">draw.io</button><button data-f="json">.json</button></div></div>
+   <div class="set"><h4>Formato</h4><div class="seg" id="exFmt"><button data-f="pdf" class="on">PDF</button><button data-f="png">PNG</button><button data-f="svg">SVG</button><button data-f="sql">SQL</button><button data-f="drawio">draw.io</button><button data-f="json">.json</button></div></div>
    <div class="set"><h4>Fogli da esportare</h4>${doc.sheets.map((s,i)=>`<label class="chk"><input type="checkbox" data-exs="${i}"${i===doc.cur?' checked':''}><span>${esc(s.name)}<small>${s.m.ents.length} entità · ${s.m.rels.length} associazioni</small></span></label>`).join('')}</div>
+   <div class="set" id="exPage"><h4>Pagina</h4><div class="seg" id="exPf">${[['a4','A4'],['a3','A3']].map(([v,t])=>`<button data-pf="${v}" class="${S.printFmt===v?'on':''}">${t}</button>`).join('')}</div>
+     <div class="seg" id="exPo" style="margin-top:6px">${[['auto','Automatico'],['l','Orizzontale'],['p','Verticale']].map(([v,t])=>`<button data-po="${v}" class="${S.printOrient===v?'on':''}">${t}</button>`).join('')}</div>
+     <div id="exScale" class="note" style="margin-top:8px"></div></div>
    <div class="set" id="exExtra"><h4>Pagine in più</h4><label class="chk"><input type="checkbox" id="exLog"><span>Schema logico<small>Una pagina dopo il disegno di ogni foglio, con tabelle e vincoli</small></span></label></div>
    ${missing?`<div class="warn"><span>Mancano ${missing} molteplicità. Nel PDF quei punti resteranno vuoti. Puoi esportare lo stesso.</span></div>`:''}
-   <p class="note" id="exNote">Il PDF contiene il disegno vettoriale e, nascosti dentro, i dati del diagramma: riaprendolo con «Apri» torni a modificarlo. Ogni foglio scelto diventa una pagina A4.</p>
+   <p class="note" id="exNote">Il PDF contiene il disegno vettoriale e, nascosti dentro, i dati del diagramma: riaprendolo con «Apri» torni a modificarlo. Ogni foglio scelto diventa una pagina.</p>
   </div><div class="dfoot"><button class="btn" id="exPrev">Anteprima</button><button class="btn primary" id="exGo">Esporta</button></div>`);
   let fmt='pdf';
-  $('#exFmt').onclick=ev=>{const b=ev.target.closest('[data-f]');if(!b)return;fmt=b.dataset.f;[...$('#exFmt').children].forEach(x=>x.classList.toggle('on',x===b));$('#exNote').textContent={pdf:'Il PDF contiene il disegno vettoriale e, nascosti dentro, i dati del diagramma: riaprendolo con «Apri» torni a modificarlo. Ogni foglio scelto diventa una pagina A4.',png:'Un\'immagine per ogni foglio scelto, ad alta risoluzione. Non si può riaprire per modificarla.',svg:'Un disegno vettoriale per ogni foglio scelto. Non si può riaprire per modificarlo.',json:'Tutti i fogli del diagramma in un file di testo: si riapre con «Apri».',drawio:'Un file .drawio, con una pagina per ogni foglio scelto: si modifica in draw.io (diagrams.net) e si riapre qui con «Apri».',sql:'Le istruzioni CREATE TABLE per '+DIALETTI[S.sqlDialect]+' (il database si cambia in Visualizza → Schema logico → SQL).'}[fmt];$('#exExtra').hidden=fmt!=='pdf';};
+  $('#exFmt').onclick=ev=>{const b=ev.target.closest('[data-f]');if(!b)return;fmt=b.dataset.f;[...$('#exFmt').children].forEach(x=>x.classList.toggle('on',x===b));$('#exNote').textContent={pdf:'Il PDF contiene il disegno vettoriale e, nascosti dentro, i dati del diagramma: riaprendolo con «Apri» torni a modificarlo. Ogni foglio scelto diventa una pagina.',png:'Un\'immagine per ogni foglio scelto, ad alta risoluzione. Non si può riaprire per modificarla.',svg:'Un disegno vettoriale per ogni foglio scelto. Non si può riaprire per modificarlo.',json:'Tutti i fogli del diagramma in un file di testo: si riapre con «Apri».',drawio:'Un file .drawio, con una pagina per ogni foglio scelto: si modifica in draw.io (diagrams.net) e si riapre qui con «Apri».',sql:'Le istruzioni CREATE TABLE per '+DIALETTI[S.sqlDialect]+' (il database si cambia in Visualizza → Schema logico → SQL).'}[fmt];$('#exExtra').hidden=fmt!=='pdf';$('#exPage').hidden=!['pdf','png','svg'].includes(fmt);};
+  const exScale=()=>{const idx=[...dlg.querySelectorAll('[data-exs]')].filter(x=>x.checked).map(x=>+x.dataset.exs);
+    $('#exScale').innerHTML=idx.map(i=>{const sh=doc.sheets[i],L=printLayout(sh),small=L.pct<SMALL_PCT;
+      return`<div${small?' style="color:var(--warn)"':''}>${idx.length>1?`<b>${esc(sh.name)}</b>: `:''}${L.name}, disegno ${L.pct===100?'a grandezza piena':'al '+L.pct+'%'}${small?` – il testo verrà piccolo${S.printFmt==='a4'?': prova A3':''}`:''}</div>`;}).join('');};
+  exScale();
+  $('#exPf').onclick=ev=>{const b=ev.target.closest('[data-pf]');if(!b)return;S.printFmt=b.dataset.pf;[...$('#exPf').children].forEach(x=>x.classList.toggle('on',x===b));applySettings(true);exScale();renderCanvas();renderStatus();};
+  $('#exPo').onclick=ev=>{const b=ev.target.closest('[data-po]');if(!b)return;S.printOrient=b.dataset.po;[...$('#exPo').children].forEach(x=>x.classList.toggle('on',x===b));applySettings(true);exScale();renderCanvas();renderStatus();};
+  dlg.querySelectorAll('[data-exs]').forEach(x=>x.addEventListener('change',exScale));
   $('#exPrev').onclick=()=>previewDlg();
   $('#exGo').onclick=async()=>{const name=($('#exName').value.trim()||'diagramma').replace(/[\\/:*?"<>|]+/g,'-');
     const idx=[...dlg.querySelectorAll('[data-exs]')].filter(x=>x.checked).map(x=>+x.dataset.exs);
@@ -1260,7 +1284,7 @@ function exportDlg(){
       else if(fmt==='pdf'){const bytes=await exportPdf(idx.flatMap(i=>[svgOf(doc.sheets[i]),...(withLog?logicoPagesSvg(doc.sheets[i]):[])]),encodeDoc(plainDoc()),doc.title||name);downloadBlob(new Blob([bytes],{type:'application/pdf'}),name+'.pdf');}
       else{for(const i of idx){const sh=doc.sheets[i],suf=idx.length>1?' - '+sh.name:'';
         if(fmt==='svg')downloadBlob(new Blob([svgOf(sh)],{type:'image/svg+xml'}),name+suf+'.svg');
-        else downloadBlob(await svgToPngBlob(svgOf(sh),PAGE.w,PAGE.h,2),name+suf+'.png');}}
+        else{const L=printLayout(sh);downloadBlob(await svgToPngBlob(svgOf(sh,L),L.P.w,L.P.h,2),name+suf+'.png');}}}
       closeModal();toast(`Salvato «${name}.${fmt}»`);
     }catch(e){console.error(e);go.disabled=false;go.textContent='Esporta';toast('Esportazione non riuscita: '+(e&&e.message||e));}};
 }
@@ -1274,12 +1298,15 @@ async function printPdf(){
   }catch(e){console.error(e);toast('Stampa non riuscita');}
 }
 // per l'export: niente zone di clic trasparenti (svg2pdf non conosce 'transparent')
-function svgOf(sh){const body=pageSvg(sh,true).replace(/<(?:path|circle|rect)\b[^>]*="transparent"[^>]*\/>/g,'').replace(/font-weight="(?:600|700)"/g,'font-weight="bold"');
-  return`<svg xmlns="http://www.w3.org/2000/svg" width="${PAGE.w}" height="${PAGE.h}" viewBox="0 0 ${PAGE.w} ${PAGE.h}" font-family="Helvetica, Arial, sans-serif">${body}</svg>`;}
+function svgOf(sh,L){L=L||printLayout(sh);const m=sh.m,k0=m.k,x0=m.tx,y0=m.ty,P0={w:PAGE.w,h:PAGE.h};let raw;
+  try{if(!L.asIs){m.k=k0*L.s;m.tx=x0*L.s+L.ox;m.ty=y0*L.s+L.oy;}PAGE.w=L.P.w;PAGE.h=L.P.h;raw=pageSvg(sh,true);}
+  finally{m.k=k0;m.tx=x0;m.ty=y0;PAGE.w=P0.w;PAGE.h=P0.h;}
+  const body=raw.replace(/<(?:path|circle|rect)\b[^>]*="transparent"[^>]*\/>/g,'').replace(/font-weight="(?:600|700)"/g,'font-weight="bold"');
+  return`<svg xmlns="http://www.w3.org/2000/svg" width="${L.P.w}" height="${L.P.h}" viewBox="0 0 ${L.P.w} ${L.P.h}" font-family="Helvetica, Arial, sans-serif">${body}</svg>`;}
 function previewDlg(){
   const s=sel;sel=new Set();const svg=svgOf(SH());sel=s;
   openModal(`<div class="dhead"><h2>Anteprima del PDF · ${esc(SH().name)}</h2><button class="xbtn" data-close aria-label="Chiudi">×</button></div>
-   <div class="dbody"><div class="paperWrap">${svg}</div><p class="note">A4 orizzontale, margini 10 mm. Niente avvisi, griglia o selezioni: solo il diagramma.</p></div>
+   <div class="dbody"><div class="paperWrap">${svg}</div><p class="note">${(L=>`${L.name}, margini 10 mm${L.pct!==100?`, disegno al ${L.pct}%`:''}.`)(printLayout(SH()))} Niente avvisi, griglia o selezioni: solo il diagramma.</p></div>
    <div class="dfoot"><button class="btn" data-act2="export">Torna all'esportazione</button><button class="btn primary" data-close>Chiudi</button></div>`,true);
   dlg.querySelector('[data-act2]').onclick=()=>exportDlg();
 }
@@ -1433,6 +1460,8 @@ function renderStatus(){
   $('#sbLines').textContent='Linee: '+({dritte:'dritte',rette:'ad angolo retto',morbide:'morbide'}[S.lineStyle]||S.lineStyle);
   $('#sbMult').textContent='Molteplicità: '+(S.multPos==='entita'?'vicino all\'entità':'a metà linea');
   $('#sbMode').textContent=S.advanced?'Avanzata':'Semplice';
+  {const L=printLayout(SH()),e=$('#sbPrint');if(e){e.textContent=`Stampa: ${L.name}${L.pct!==100?' al '+L.pct+'%':''}`;e.classList.toggle('warnc',L.pct<SMALL_PCT);
+    e.title=L.pct<SMALL_PCT?'In stampa il testo verrà piccolo: in Esporta puoi scegliere A3':'Formato della pagina in stampa (si cambia in Esporta)';}}
 }
 
 /* --- comandi --- */
@@ -1477,7 +1506,7 @@ const CMD={
   'view.panel':{l:'Mostra/nascondi proprietà',c:'Visualizza',run:()=>setPanel(!ui.panel)},
   'zoom.in':{l:'Ingrandisci',c:'Visualizza',k:'Ctrl++',run:()=>{const[x,y]=ZC();zoomAt(1.2,x,y);}},
   'zoom.out':{l:'Riduci',c:'Visualizza',k:'Ctrl+-',run:()=>{const[x,y]=ZC();zoomAt(1/1.2,x,y);}},
-  'zoom.fit':{l:'Adatta il foglio alla finestra',c:'Visualizza',k:'Ctrl+0',run:()=>fitView()},
+  'zoom.fit':{l:'Adatta alla finestra',c:'Visualizza',k:'Ctrl+0',run:()=>fitView()},
   'set.lines':{l:'Cambia forma delle linee',c:'Impostazioni',run:()=>{const o=['dritte','rette','morbide'];S.lineStyle=o[(o.indexOf(S.lineStyle)+1)%3];applySettings();toast('Linee: '+$('#sbLines').textContent.split(': ')[1]);}},
   'set.mult':{l:'Sposta la molteplicità (entità / metà linea)',c:'Impostazioni',run:()=>{S.multPos=S.multPos==='entita'?'meta':'entita';applySettings();}},
   'set.warnov':{l:'Mostra/nascondi avvisi sopra gli elementi',c:'Impostazioni',run:()=>{S.warnOverlay=!S.warnOverlay;applySettings();toast(S.warnOverlay?'Avvisi sopra gli elementi: attivi':'Avvisi sopra gli elementi: spenti');}},
@@ -1485,7 +1514,7 @@ const CMD={
   'help.legend':{l:'Legenda dei simboli',c:'Aiuto',run:()=>legendDlg()},
   'help.keys':{l:'Scorciatoie da tastiera',c:'Aiuto',run:()=>settingsDlg()},
   'help.sample':{l:'Apri l\'esempio',c:'Aiuto',run:()=>sampleDlg()},
-  'help.about':{l:'Informazioni su ER Studio',c:'Aiuto',run:()=>toast('ER Studio · diagrammi ER in notazione Chen, PDF A4 riapribile. Versione '+__APP_VERSION__+'.')},
+  'help.about':{l:'Informazioni su ER Studio',c:'Aiuto',run:()=>toast('ER Studio · diagrammi ER in notazione Chen, PDF riapribile. Versione '+__APP_VERSION__+'.')},
   'cmd.palette':{l:'Riquadro comandi',c:'Visualizza',k:'Ctrl+Maiusc+P',run:()=>openQi()}
 };
 Object.values(CMD).forEach(c=>{if(c.tool)c.run=()=>toolClick(c.tool);});
@@ -1528,6 +1557,7 @@ document.addEventListener('click',ev=>{const c=ev.target.closest('[data-cmd]');i
 function centerOn(id){const o=get(id);if(!o)return;let x=o.x,y=o.y;if(kind(id)==='a'){const g=attrGeo(o);if(g){x=g.P[0];y=g.P[1];}}
   if(x==null||y==null)return;const s=toScreen(x,y);const r=cv.getBoundingClientRect();
   if(s[0]<r.left+40||s[0]>r.right-40||s[1]<r.top+40||s[1]>r.bottom-40){V.x+=r.left+r.width/2-s[0];V.y+=r.top+r.height/2-s[1];renderCanvas();}}
+$('#zoomctl').addEventListener('click',ev=>{const b=ev.target.closest('[data-z]');if(!b)return;if(b.dataset.z==='fit')fitView();else runCmd(b.dataset.z==='+'?'zoom.in':'zoom.out');});
 $('#statusbar').addEventListener('click',ev=>{const b=ev.target.closest('[data-z]');if(!b)return;if(b.dataset.z==='fit')fitView();else runCmd(b.dataset.z==='+'?'zoom.in':'zoom.out');});
 
 /* --- menu contestuale --- */

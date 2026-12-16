@@ -28,7 +28,9 @@ Si usa dal browser, senza installare niente e senza account.
   dritte, associazioni tra le loro entità e attributi sui lati liberi.
 - **Controllo degli errori**: segnala entità senza chiave, molteplicità mancanti, nomi doppi
   e associazioni incomplete, senza mai bloccarti.
-- **PDF A4 orizzontale vettoriale**: nitido in stampa, e **riapribile**: carichi il PDF
+- **Foglio di lavoro senza limiti**: disegni quanto vuoi; la pagina di stampa resta visibile
+  come guida e il formato (A4 o A3, orizzontale o verticale) si sceglie quando esporti.
+- **PDF vettoriale**: nitido in stampa, e **riapribile**: carichi il PDF
   e torni a modificare il diagramma. I tuoi diagrammi restano salvati nel browser.
 - **Schema logico e SQL**: traduce il diagramma in tabelle (chiavi primarie sottolineate,
   chiavi esterne in corsivo, vincoli di integrità referenziale) e in `CREATE TABLE`
