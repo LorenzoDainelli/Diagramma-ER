@@ -139,3 +139,17 @@ test('schema logico: generalizzazione, rinomina, SQL e PDF', async ({ page }) =>
   const pdf = await PDFDocument.load(readFileSync((await (await dl).path())!));
   expect(pdf.getPageCount()).toBe(2);
 });
+
+test('draw.io: esporta e riapri', async ({ page }) => {
+  const ids = await page.locator('#cv [data-id]').evaluateAll(els => els.map(e => e.getAttribute('data-id')).sort());
+  const { name, path } = await exportAs(page, 'drawio');
+  expect(name).toBe('Agenzie immobiliari.drawio');
+  expect(readFileSync(path, 'utf8')).toMatch(/^<mxfile /);
+  await newBlank(page);
+  // il file .drawio ha un nome qualsiasi: si riconosce dal contenuto
+  await page.setInputFiles('#file', { name: 'Agenzie immobiliari.drawio', mimeType: 'application/xml', buffer: readFileSync(path) });
+  await expect(page.locator('#toast')).toContainText('draw.io');
+  const again = await page.locator('#cv [data-id]').evaluateAll(els => els.map(e => e.getAttribute('data-id')).sort());
+  expect(again).toEqual(ids);
+  await expect(page.locator('#fileName')).toHaveValue('Agenzie immobiliari');
+});

@@ -7,6 +7,7 @@ import { toSql, DIALETTI } from './logic/sql';
 const exportPdf=async(...a)=>(await import('./io/export')).exportPdf(...a);
 const svgToPngBlob=async(...a)=>(await import('./io/export')).svgToPngBlob(...a);
 const readPdfData=async(...a)=>(await import('./io/pdfdata')).readPdfData(...a);
+const drawioMod=()=>import('./io/drawio');
 function downloadBlob(blob,name){const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);}
 const STORE_KEY='erstudio';
 // L'app parte solo dal sito ufficiale: una copia salvata o pubblicata altrove si ferma qui.
@@ -1131,14 +1132,14 @@ function exportDlg(){
   openModal(`<div class="dhead"><h2>Esporta</h2><button class="xbtn" data-close aria-label="Chiudi">×</button></div>
   <div class="dbody">
    <label class="fld"><span>Nome del file</span><input id="exName" value="${esc(doc.title)}"></label>
-   <div class="set"><h4>Formato</h4><div class="seg" id="exFmt"><button data-f="pdf" class="on">PDF A4 orizzontale</button><button data-f="png">PNG</button><button data-f="svg">SVG</button><button data-f="sql">SQL</button><button data-f="json">.json</button></div></div>
+   <div class="set"><h4>Formato</h4><div class="seg" id="exFmt"><button data-f="pdf" class="on">PDF A4 orizzontale</button><button data-f="png">PNG</button><button data-f="svg">SVG</button><button data-f="sql">SQL</button><button data-f="drawio">draw.io</button><button data-f="json">.json</button></div></div>
    <div class="set"><h4>Fogli da esportare</h4>${doc.sheets.map((s,i)=>`<label class="chk"><input type="checkbox" data-exs="${i}"${i===doc.cur?' checked':''}><span>${esc(s.name)}<small>${s.m.ents.length} entità · ${s.m.rels.length} associazioni</small></span></label>`).join('')}</div>
    <div class="set" id="exExtra"><h4>Pagine in più</h4><label class="chk"><input type="checkbox" id="exLog"><span>Schema logico<small>Una pagina dopo il disegno di ogni foglio, con tabelle e vincoli</small></span></label></div>
    ${missing?`<div class="warn"><span>Mancano ${missing} molteplicità. Nel PDF quei punti resteranno vuoti. Puoi esportare lo stesso.</span></div>`:''}
    <p class="note" id="exNote">Il PDF contiene il disegno vettoriale e, nascosti dentro, i dati del diagramma: riaprendolo con «Apri» torni a modificarlo. Ogni foglio scelto diventa una pagina A4.</p>
   </div><div class="dfoot"><button class="btn" id="exPrev">Anteprima</button><button class="btn primary" id="exGo">Esporta</button></div>`);
   let fmt='pdf';
-  $('#exFmt').onclick=ev=>{const b=ev.target.closest('[data-f]');if(!b)return;fmt=b.dataset.f;[...$('#exFmt').children].forEach(x=>x.classList.toggle('on',x===b));$('#exNote').textContent={pdf:'Il PDF contiene il disegno vettoriale e, nascosti dentro, i dati del diagramma: riaprendolo con «Apri» torni a modificarlo. Ogni foglio scelto diventa una pagina A4.',png:'Un\'immagine per ogni foglio scelto, ad alta risoluzione. Non si può riaprire per modificarla.',svg:'Un disegno vettoriale per ogni foglio scelto. Non si può riaprire per modificarlo.',json:'Tutti i fogli del diagramma in un file di testo: si riapre con «Apri».',sql:'Le istruzioni CREATE TABLE per '+DIALETTI[S.sqlDialect]+' (il database si cambia in Visualizza → Schema logico → SQL).'}[fmt];$('#exExtra').hidden=fmt!=='pdf';};
+  $('#exFmt').onclick=ev=>{const b=ev.target.closest('[data-f]');if(!b)return;fmt=b.dataset.f;[...$('#exFmt').children].forEach(x=>x.classList.toggle('on',x===b));$('#exNote').textContent={pdf:'Il PDF contiene il disegno vettoriale e, nascosti dentro, i dati del diagramma: riaprendolo con «Apri» torni a modificarlo. Ogni foglio scelto diventa una pagina A4.',png:'Un\'immagine per ogni foglio scelto, ad alta risoluzione. Non si può riaprire per modificarla.',svg:'Un disegno vettoriale per ogni foglio scelto. Non si può riaprire per modificarlo.',json:'Tutti i fogli del diagramma in un file di testo: si riapre con «Apri».',drawio:'Un file .drawio, con una pagina per ogni foglio scelto: si modifica in draw.io (diagrams.net) e si riapre qui con «Apri».',sql:'Le istruzioni CREATE TABLE per '+DIALETTI[S.sqlDialect]+' (il database si cambia in Visualizza → Schema logico → SQL).'}[fmt];$('#exExtra').hidden=fmt!=='pdf';};
   $('#exPrev').onclick=()=>previewDlg();
   $('#exGo').onclick=async()=>{const name=($('#exName').value.trim()||'diagramma').replace(/[\\/:*?"<>|]+/g,'-');
     const idx=[...dlg.querySelectorAll('[data-exs]')].filter(x=>x.checked).map(x=>+x.dataset.exs);
@@ -1149,6 +1150,8 @@ function exportDlg(){
     const go=$('#exGo');go.disabled=true;go.textContent='Esporto…';
     try{
       if(fmt==='json'){downloadBlob(new Blob([docToJson(plainDoc())],{type:'application/json'}),name+'.json');}
+      else if(fmt==='drawio'){const D=await drawioMod();const xml=D.toDrawio(idx.map(i=>doc.sheets[i]),{size:(o,k)=>k==='r'?rSize(o):eSize(o),notePos:(n,m)=>noteGeo(n,m)});
+        downloadBlob(new Blob([xml],{type:'application/xml'}),name+'.drawio');}
       else if(fmt==='sql'){downloadBlob(new Blob([sqlOf(idx.map(i=>doc.sheets[i]))],{type:'application/sql'}),name+'.sql');}
       else if(fmt==='pdf'){const bytes=await exportPdf(idx.flatMap(i=>[svgOf(doc.sheets[i]),...(withLog?logicoPagesSvg(doc.sheets[i]):[])]),encodeDoc(plainDoc()),doc.title||name);downloadBlob(new Blob([bytes],{type:'application/pdf'}),name+'.pdf');}
       else{for(const i of idx){const sh=doc.sheets[i],suf=idx.length>1?' - '+sh.name:'';
@@ -1205,9 +1208,16 @@ async function openFile(f){
   if(head.includes('%PDF-')){const data=await readPdfData(buf);const d=data&&decodeDoc(data);
     if(d)return loadDoc(d,`Diagramma riaperto da «${f.name}».`);
     return errDlg(data?`«${f.name}» contiene dati di ER Studio danneggiati o di una versione non compatibile.`:`«${f.name}» non è stato creato con ER Studio, quindi non contiene il diagramma da riaprire. Apri un PDF esportato da ER Studio.`);}
+  if(/\.(drawio|xml|svg)$/i.test(f.name)||/<mxfile|<mxGraphModel/.test(head)){const text=new TextDecoder().decode(buf);const D=await drawioMod();
+    if(D.isDrawio(text)||/<svg/i.test(head)){const r=await D.fromDrawio(text,uid).catch(()=>null);
+      if(r&&r.sheets.some(s=>s.m.ents.length||s.m.rels.length||s.m.notes.length)){
+        r.sheets.forEach(sh=>{const m=sh.m;m.ents.forEach(e=>{const auto=m.attrs.filter(a=>a.owner===e.id&&a._auto);auto.forEach(a=>delete a._auto);if(auto.length)placeAttrs(e,auto,m);});});
+        return loadDoc({title:f.name.replace(/(\.drawio)?\.(drawio|xml|svg)$/i,'')||'Diagramma',cur:0,sheets:r.sheets},
+          r.foreign?`Importato da draw.io: ${r.sheets.length>1?r.sheets.length+' fogli':'1 foglio'}. Controlla le molteplicità; «Sistema tutto» (tasto destro) riordina il disegno.`:'Diagramma riaperto da draw.io.');}
+      return errDlg(r?`In «${f.name}» non ho trovato entità, associazioni o note da importare.`:`«${f.name}» non è un file draw.io leggibile. Se è compresso in modo particolare, in draw.io usa File → Esporta come → XML, senza compressione.`);}}
   if(/\.json$/i.test(f.name)||head.trim().startsWith('{')){const d=parseDocJson(new TextDecoder().decode(buf));
     if(d)return loadDoc(d,'Diagramma aperto.');return errDlg('Questo file .json non è un diagramma di ER Studio.');}
-  errDlg('Si possono aprire solo PDF creati con ER Studio o file .json di ER Studio.');
+  errDlg('Si possono aprire PDF e file .json creati con ER Studio, e diagrammi draw.io (.drawio, .xml, .drawio.svg).');
 }
 $('#file').addEventListener('change',async ev=>{const f=ev.target.files[0];ev.target.value='';if(f)openFile(f);});
 function errDlg(t){openModal(`<div class="dhead"><h2>Impossibile aprire il file</h2><button class="xbtn" data-close aria-label="Chiudi">×</button></div><div class="dbody"><p>${esc(t)}</p></div><div class="dfoot"><button class="btn primary" data-close>Ok</button></div>`);}
@@ -1320,7 +1330,7 @@ function renderStatus(){
 const ZC=()=>{const r=cv.getBoundingClientRect();return[r.left+r.width/2,r.top+r.height/2];};
 const CMD={
   'file.new':{l:'Nuovo diagramma',c:'File',run:()=>newDlg()},
-  'file.open':{l:'Apri PDF o .json…',c:'File',k:'Ctrl+O',run:()=>$('#file').click()},
+  'file.open':{l:'Apri PDF, .json o draw.io…',c:'File',k:'Ctrl+O',run:()=>$('#file').click()},
   'file.drive':{l:'I miei diagrammi su Drive',c:'File',run:()=>driveDlg()},
   'file.export':{l:'Esporta…',c:'File',k:'Ctrl+E',run:()=>exportDlg()},
   'file.print':{l:'Stampa',c:'File',k:'Ctrl+P',run:()=>printPdf()},
