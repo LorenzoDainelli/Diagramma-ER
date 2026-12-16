@@ -113,6 +113,42 @@ describe('draw.io', () => {
     expect(m.links.find((l: any) => l.ent === or)).toMatchObject({ card: 'N', part: 'obb' });
   });
 
+  it('attributi collegati in tutti i modi che si usano in draw.io', async () => {
+    const V = (id: string, value: string, style: string, x: number, y: number, w: number, h: number, parent = '1') =>
+      `<mxCell id="${id}" value="${value}" style="${style}" vertex="1" parent="${parent}"><mxGeometry x="${x}" y="${y}" width="${w}" height="${h}" as="geometry"/></mxCell>`;
+    const E = (id: string, style: string, src: string, tgt: string, sp?: number[], tp?: number[], value = '') =>
+      `<mxCell id="${id}" value="${value}" style="${style}" edge="1" parent="1"${src ? ` source="${src}"` : ''}${tgt ? ` target="${tgt}"` : ''}><mxGeometry relative="1" as="geometry">` +
+      `${sp ? `<mxPoint x="${sp[0]}" y="${sp[1]}" as="sourcePoint"/>` : ''}${tp ? `<mxPoint x="${tp[0]}" y="${tp[1]}" as="targetPoint"/>` : ''}</mxGeometry></mxCell>`;
+    const xml = `<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+      ${V('st', 'Studente', 'rounded=0;whiteSpace=wrap;html=1;', 200, 200, 120, 60)}
+      ${V('a1', 'Matricola', 'ellipse;whiteSpace=wrap;html=1;fontStyle=4;', 200, 60, 90, 40)}
+      ${E('x1', 'endArrow=none;html=1;', '', '', [260, 200], [245, 100])}
+      ${V('a2', 'Nome', 'ellipse;whiteSpace=wrap;html=1;', 20, 210, 80, 40)}
+      ${V('p3', '', 'ellipse;html=1;aspect=fixed;', 420, 225, 10, 10)}
+      ${V('t3', 'Cognome', 'text;html=1;strokeColor=none;fillColor=none;', 435, 215, 70, 30)}
+      ${E('x3', 'endArrow=none;html=1;', 'st', 'p3')}
+      ${E('x4', 'endArrow=oval;endFill=0;html=1;', 'st', '', undefined, [300, 340])}
+      ${V('t4', 'Età', 'text;html=1;strokeColor=none;fillColor=none;', 285, 345, 40, 20)}
+      ${E('x5', 'endArrow=oval;endFill=1;html=1;', 'st', '', undefined, [120, 330], 'Codice')}
+      ${V('t6', 'Email', 'text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;', 330, 120, 60, 30)}
+      ${E('x6', 'edgeStyle=orthogonalEdgeStyle;endArrow=oval;endFill=0;html=1;', 'st', 't6')}
+      ${V('t7', 'Badge', 'text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;', 330, 160, 60, 30)}
+      ${E('x7', 'endArrow=oval;endFill=1;html=1;', 'st', 't7')}
+      ${V('n', 'Commento vero', 'text;html=1;', 600, 600, 100, 30)}
+      </root></mxGraphModel>`;
+    const m = (await fromDrawio(xml, uid))!.sheets[0].m;
+    const sid = m.ents[0].id;
+    const at = Object.fromEntries(m.attrs.map((a: any) => [a.name, a]));
+    expect(Object.keys(at).sort()).toEqual(['Badge', 'Codice', 'Cognome', 'Email', 'Età', 'Matricola', 'Nome']);
+    expect(at.Email.kind).toBe('simple');
+    expect(at.Badge.kind).toBe('key');
+    expect(m.attrs.every((a: any) => a.owner === sid)).toBe(true);
+    expect(at.Matricola.kind).toBe('key');
+    expect(at.Codice.kind).toBe('key');
+    expect(at['Età'].kind).toBe('simple');
+    expect(m.notes.map((n: any) => n.text)).toEqual(['Commento vero']);
+  });
+
   it('file non draw.io', async () => {
     expect(isDrawio('{"a":1}')).toBe(false);
     expect(await fromDrawio('<html><body/></html>', uid)).toBeNull();
