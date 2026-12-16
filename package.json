@@ -13,6 +13,7 @@
   },
   "devDependencies": {
     "@playwright/test": "1.63.0",
+    "happy-dom": "^21.0.4",
     "javascript-obfuscator": "^4.2.2",
     "typescript": "^7.0.2",
     "vite": "^8.4.0",

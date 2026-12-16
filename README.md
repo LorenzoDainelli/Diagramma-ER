@@ -33,6 +33,8 @@ Si usa dal browser, senza installare niente e senza account.
 - **Schema logico e SQL**: traduce il diagramma in tabelle (chiavi primarie sottolineate,
   chiavi esterne in corsivo, vincoli di integrità referenziale) e in `CREATE TABLE`
   per MySQL o PostgreSQL. Puoi aggiungerlo come pagina in più nel PDF.
+- **draw.io**: esporta in `.drawio` per continuare in draw.io (diagrams.net) e riapri il file
+  qui. Importa anche diagrammi disegnati direttamente in draw.io, in notazione Chen o a tabelle.
 - **Anche PNG, SVG e JSON**, più fogli nello stesso progetto.
 - **Sempre aggiornata**: si usa online dal browser, su computer e telefono.
 - **Interfaccia in stile editor di codice**: barra comandi, scorciatoie da tastiera
