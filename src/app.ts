@@ -768,7 +768,9 @@ function neighbours(ids,m){m=m||M();const out=new Set();ids.forEach(id=>{const k
 /* ---- "Sistema tutto": disposizione dell'intero foglio ---- */
 function layoutCrossings(m){const S=[];
   m.links.forEach(l=>{const e=get(l.ent,m),r=get(l.rel,m);if(e&&r)S.push([[e.x,e.y],[r.x,r.y],l.ent,l.rel]);});
-  m.isas.forEach(i=>{const p=get(i.parent,m);i.children.forEach(c=>{const o=get(c,m);if(p&&o)S.push([[p.x,p.y],[o.x,o.y],p.id,o.id]);});});
+  // generalizzazione come è disegnata: gambo dal padre, barra, una gamba per figlia
+  m.isas.forEach(i=>{const g=isaGeo(i,m);if(!g)return;S.push([[g.p.x,g.p.y],[g.p.x,g.by],g.p.id,i.id]);if(g.x2>g.x1)S.push([[g.x1,g.by],[g.x2,g.by],i.id,i.id]);
+    g.cs.forEach(c=>S.push([[c.x,g.by],[c.x,c.y],c.id,i.id]));});
   let n=0;for(let i=0;i<S.length;i++)for(let j=i+1;j<S.length;j++){const a=S[i],b=S[j];if(a[2]===b[2]||a[2]===b[3]||a[3]===b[2]||a[3]===b[3])continue;if(segX(a[0],a[1],b[0],b[1]))n++;}
   return n;}
 function nodeBox(o,pad){const s=kind(o.id)==='e'?eSize(o):rSize(o);return{x1:o.x-s.w/2-pad,y1:o.y-s.h/2-pad,x2:o.x+s.w/2+pad,y2:o.y+s.h/2+pad};}
@@ -776,6 +778,9 @@ function layoutBad(m){ // incroci + linee che passano sopra elementi + elementi 
   let bad=layoutCrossings(m)*1000;const all=[...m.ents,...m.rels];
   m.links.forEach(l=>{const e=get(l.ent,m),r=get(l.rel,m);if(!e||!r)return;all.forEach(o=>{if(o===e||o===r)return;if(segBox([e.x,e.y],[r.x,r.y],nodeBox(o,4)))bad+=900;});});
   for(let i=0;i<all.length;i++)for(let j=i+1;j<all.length;j++)if(boxHit(nodeBox(all[i],14),nodeBox(all[j],14),0)>0)bad+=900;
+  // la barra di una generalizzazione non deve passare sopra altri elementi
+  m.isas.forEach(i=>{const g=isaGeo(i,m);if(!g)return;all.forEach(o=>{if(o===g.p||g.cs.includes(o))return;
+    if(segBox([g.x1,g.by],[g.x2,g.by],nodeBox(o,4))||segBox([g.p.x,g.p.y],[g.p.x,g.by],nodeBox(o,4)))bad+=900;});});
   return bad;}
 function gridArrange(m,startId,dirs){ // entità e associazioni su una griglia: ogni associazione in fila tra le sue entità
   const cell=new Map(),pos={};const K=(c,r)=>c+','+r;
@@ -788,8 +793,12 @@ function gridArrange(m,startId,dirs){ // entità e associazioni su una griglia: 
     const ps=Object.values(pos);put(sid,ps.length?Math.max(...ps.map(p=>p.c))+3:0,0);q.push(sid);
     while(q.length){const id=q.shift();const{c,r}=pos[id];
       // generalizzazione: figli due righe sotto, la riga in mezzo resta al pettine
-      m.isas.filter(i=>i.parent===id).forEach(i=>{const kids=i.children.filter(k=>!pos[k]);const n=kids.length;if(!n)return;
-        const cols=kids.map((k,j)=>c+Math.round((j-(n-1)/2)*2));for(let x=Math.min(c,...cols);x<=Math.max(c,...cols);x++)if(free(x,r+1))cell.set(K(x,r+1),'#');
+      m.isas.filter(i=>i.parent===id).forEach(i=>{
+        // figlie in colonne vicine; quelle legate al padre anche da un'associazione vanno in fondo al pettine,
+        // così quell'associazione si mette di fianco senza attraversarlo
+        const tied=k=>m.rels.some(R=>{const es=relEnts(R.id);return es.length===2&&es.includes(id)&&es.includes(k);});
+        const kids=i.children.filter(k=>!pos[k]).sort((a,b)=>tied(a)-tied(b));const n=kids.length;if(!n)return;
+        const cols=n===2?[c-1,c+1]:kids.map((k,j)=>c+Math.round(j-(n-1)/2)); // due figlie: una per latofor(let x=Math.min(c,...cols);x<=Math.max(c,...cols);x++)if(free(x,r+1))cell.set(K(x,r+1),'#');
         kids.forEach((k,j)=>{let p=[cols[j],r+2];if(!free(...p))p=nearFree(...p);put(k,...p);q.push(k);});});
       m.isas.filter(i=>i.children.includes(id)&&!pos[i.parent]).forEach(i=>{let p=[c,r-2];if(!free(...p))p=nearFree(...p);put(i.parent,...p);q.push(i.parent);
         i.children.filter(k=>!pos[k]).forEach(k=>{let x=null;for(let d=2;d<40&&x==null;d+=2){if(free(c+d,r))x=c+d;else if(free(c-d,r))x=c-d;}put(k,x??c+40,r);q.push(k);});
@@ -797,6 +806,10 @@ function gridArrange(m,startId,dirs){ // entità e associazioni su una griglia: 
       for(const R of entRels(id)){if(pos[R])continue;const others=relEnts(R).filter(x=>x!==id);
         if(!others.length){const d=dirs.find(([dx,dy])=>free(c+dx,r+dy));put(R,...(d?[c+d[0],r+d[1]]:nearFree(c,r)));continue;}
         if(others.length===1){const O=others[0];
+          const isaOf=m.isas.find(i=>(i.parent===id&&i.children.includes(O))||(i.parent===O&&i.children.includes(id)));
+          if(isaOf&&pos[O]){const kc=i=>pos[i]?.c;const xs=isaOf.children.map(kc).filter(v=>v!=null);const kid=isaOf.parent===id?O:id;
+            const pr=pos[isaOf.parent].r;const side=pos[kid].c>=pos[isaOf.parent].c?1:-1;const cc=side>0?Math.max(...xs)+1:Math.min(...xs)-1;
+            if(free(cc,pr+1)){put(R,cc,pr+1);continue;}}
           if(pos[O]){const p=pos[O];
             if(p.r===r&&Math.abs(p.c-c)===2&&free((p.c+c)/2,r)){put(R,(p.c+c)/2,r);continue;}
             if(p.c===c&&Math.abs(p.r-r)===2&&free(c,(p.r+r)/2)){put(R,c,(p.r+r)/2);continue;}
