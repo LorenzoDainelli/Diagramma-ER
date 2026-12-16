@@ -352,10 +352,15 @@ function fit(force){
   const sh=SH(),m=sh.m;const b=bbox(m);const A=paperBox(sh);
   if(!b){m.k=1;m.tx=0;m.ty=0;checkOverflow();return;}
   if(!S.autoFit&&!force){checkOverflow();return;}
-  const oldK=m.k;
-  // sempre al centro del foglio, in orizzontale e in verticale; rimpicciolito solo se non ci sta
-  {const bw=b.x2-b.x1,bh=b.y2-b.y1;const k=Math.min(1,A.w/bw,A.h/bh);
-    m.k=k;m.tx=A.x+(A.w-bw*k)/2-b.x1*k;m.ty=A.y+(A.h-bh*k)/2-b.y1*k;}
+  const oldK=m.k;const bw=b.x2-b.x1,bh=b.y2-b.y1;
+  if(force){ // «Rimpicciolisci» e «Sistema tutto»: al centro del foglio, ridotto solo se non ci sta
+    const k=Math.min(1,A.w/bw,A.h/bh);m.k=k;m.tx=A.x+(A.w-bw*k)/2-b.x1*k;m.ty=A.y+(A.h-bh*k)/2-b.y1*k;}
+  else{ // a ogni modifica: si tocca solo ciò che esce dal foglio, così gli elementi restano dove li metti
+    const k=Math.min(m.k||1,A.w/bw,A.h/bh);
+    if(k<m.k){const cx=(b.x1+b.x2)/2*m.k+m.tx,cy=(b.y1+b.y2)/2*m.k+m.ty;m.k=k;m.tx=cx-(b.x1+b.x2)/2*k;m.ty=cy-(b.y1+b.y2)/2*k;}
+    const X1=b.x1*m.k+m.tx,X2=b.x2*m.k+m.tx,Y1=b.y1*m.k+m.ty,Y2=b.y2*m.k+m.ty;
+    if(X1<A.x)m.tx+=A.x-X1;else if(X2>A.x+A.w)m.tx-=X2-(A.x+A.w);
+    if(Y1<A.y)m.ty+=A.y-Y1;else if(Y2>A.y+A.h)m.ty-=Y2-(A.y+A.h);}
   if(m.k<oldK-0.01&&!force)toast(`Ho rimpicciolito il diagramma al ${Math.round(m.k*100)}% per farlo stare nell'A4. Puoi spegnerlo nelle Impostazioni.`);
   checkOverflow();
 }
