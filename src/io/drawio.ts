@@ -127,7 +127,7 @@ async function inflate(b64: string): Promise<string> {
 
 interface Cell { id: string; vertex: boolean; edge: boolean; parent: string; source: string; target: string;
   label: string; html: string; st: Record<string, string>; x: number; y: number; w: number; h: number;
-  er: string; json: Obj; props: Record<string, string> }
+  er: string; json: Obj; props: Record<string, string>; sp: [number, number] | null; tp: [number, number] | null }
 
 function readCells(model: Element): Cell[] {
   const out: Cell[] = [];
@@ -140,6 +140,10 @@ function readCells(model: Element): Cell[] {
     const raw = (isWrap ? el.getAttribute('label') : c.getAttribute('value')) || '';
     let json: Obj = null;
     if (isWrap && el.getAttribute('erJson')) { try { json = JSON.parse(el.getAttribute('erJson')!); } catch { json = null; } }
+    const pt = (as: string): [number, number] | null => {
+      const q = g && Array.from(g.getElementsByTagName('mxPoint')).find(x => x.getAttribute('as') === as);
+      return q ? [+(q.getAttribute('x') || 0), +(q.getAttribute('y') || 0)] : null;
+    };
     const props: Record<string, string> = {};
     if (isWrap) for (const a of Array.from(el.attributes)) props[a.name] = a.value;
     out.push({
@@ -148,7 +152,7 @@ function readCells(model: Element): Cell[] {
       parent: c.getAttribute('parent') || '', source: c.getAttribute('source') || '', target: c.getAttribute('target') || '',
       label: plain(raw), html: raw, st: styleMap(c.getAttribute('style') || ''),
       x: +(g?.getAttribute('x') || 0), y: +(g?.getAttribute('y') || 0), w: +(g?.getAttribute('width') || 0), h: +(g?.getAttribute('height') || 0),
-      er: (isWrap && el.getAttribute('er')) || '', json, props,
+      er: (isWrap && el.getAttribute('er')) || '', json, props, sp: pt('sourcePoint'), tp: pt('targetPoint'),
     });
   }
   return out;
@@ -197,7 +201,8 @@ function sheetFrom(cells: Cell[], uid: Uid): { m: Obj; title: string; foreign: b
     foreign = true;
     const sh = c.st._shape, shape = c.st.shape || '';
     if (isTable(c)) kindOf.set(c.id, 'ent');
-    else if (sh === 'text' || shape === 'text' || c.st.text) kindOf.set(c.id, 'note');
+    else if (sh === 'text' || shape === 'text' || c.st.text || sh === 'edgeLabel'
+      || (c.st.strokeColor === 'none' && (c.st.fillColor === 'none' || !c.st.fillColor) && sh !== 'ellipse' && sh !== 'rhombus')) kindOf.set(c.id, 'note');
     else if (sh === 'rhombus' || shape === 'rhombus') kindOf.set(c.id, 'rel');
     else if (sh === 'ellipse' || shape === 'ellipse' || shape === 'doubleEllipse') kindOf.set(c.id, 'attr');
     else if (c.label) kindOf.set(c.id, 'ent');
@@ -208,6 +213,7 @@ function sheetFrom(cells: Cell[], uid: Uid): { m: Obj; title: string; foreign: b
     idMap.set(c.id, id); return id;
   };
   const pos = new Map<string, [number, number]>();
+  const noteOf = new Map<string, Obj>();
   for (const c of cells) {
     const k = kindOf.get(c.id); if (!k) continue;
     const [x, y] = abs(c); pos.set(c.id, [x, y]);
@@ -220,21 +226,63 @@ function sheetFrom(cells: Cell[], uid: Uid): { m: Obj; title: string; foreign: b
     } else if (k === 'note') {
       const n: Obj = { ...(c.json || {}), id: newId(c, 'n'), text: c.label, x, y };
       delete n.anchor; delete n.dx; delete n.dy;
-      if (n.text) m.notes.push(n);
+      if (n.text) { m.notes.push(n); noteOf.set(c.id, n); }
     }
   }
   const ent = (cid: string) => (kindOf.get(cid) === 'ent' ? idMap.get(cid) : undefined);
   const rel = (cid: string) => (kindOf.get(cid) === 'rel' ? idMap.get(cid) : undefined);
   const objPos = (id: string) => { const o = m.ents.find((e: Obj) => e.id === id) || m.rels.find((r: Obj) => r.id === id); return o ? [o.x, o.y] : null; };
 
-  // attributi: collegati con una linea al loro proprietario
+  // ---- linee: estremi agganciati oppure solo appoggiati vicino a una forma ----
+  const offOf = (pid: string): [number, number] => { let x = 0, y = 0, p = byId.get(pid); while (p && p.vertex) { x += p.x; y += p.y; p = byId.get(p.parent); } return [x, y]; };
+  const box = (c: Cell) => { const [cx, cy] = abs(c); return { x1: cx - c.w / 2, y1: cy - c.h / 2, x2: cx + c.w / 2, y2: cy + c.h / 2, cx, cy }; };
+  const distBox = (c: Cell, x: number, y: number) => { const b = box(c); return Math.hypot(Math.max(b.x1 - x, 0, x - b.x2), Math.max(b.y1 - y, 0, y - b.y2)); };
+  const shapes = cells.filter(c => ['ent', 'rel', 'attr'].includes(kindOf.get(c.id) || ''));
+  const shapeAt = (x: number, y: number, tol = 14) => {
+    let best: Cell | null = null, bd = Infinity;
+    for (const c of shapes) { const d = distBox(c, x, y); const dc = Math.hypot(abs(c)[0] - x, abs(c)[1] - y); if (d <= tol && d * 1000 + dc < bd) { bd = d * 1000 + dc; best = c; } }
+    return best;
+  };
+  // un estremo agganciato al testo dentro un gruppo vale per la forma del gruppo
+  const lift = (id: string) => { let c = byId.get(id); while (c && !kindOf.has(c.id)) c = byId.get(c.parent); return c && c.vertex ? c.id : id; };
   const edges = cells.filter(c => c.edge);
-  const neigh = (id: string) => edges.filter(e => e.source === id || e.target === id).map(e => (e.source === id ? e.target : e.source));
+  const freeEnd = new Map<string, { end: 'source' | 'target'; x: number; y: number }>();
+  for (const e of edges) {
+    const [ox, oy] = offOf(e.parent);
+    for (const end of ['source', 'target'] as const) {
+      if (e[end]) { e[end] = lift(e[end]); continue; }
+      const p = end === 'source' ? e.sp : e.tp; if (!p) continue;
+      const hit = shapeAt(p[0] + ox, p[1] + oy);
+      if (hit) e[end] = hit.id; else freeEnd.set(e.id, { end, x: p[0] + ox, y: p[1] + oy });
+    }
+  }
+  // testo libero vicino a un punto (per i pallini senza nome e le linee «a lecca-lecca»)
+  const usedNotes = new Set<string>();
+  const textNear = (x: number, y: number, max = 90) => {
+    let best: Cell | null = null, bd = max;
+    for (const c of cells) {
+      if (kindOf.get(c.id) !== 'note' || usedNotes.has(c.id) || !c.label) continue;
+      const d = distBox(c, x, y); if (d < bd) { bd = d; best = c; }
+    }
+    if (best) usedNotes.add(best.id);
+    return best?.label || '';
+  };
+
+  // attributi: collegati con una linea al loro proprietario, o almeno vicini
+  const neigh = (id: string) => edges.filter(e => e.source === id || e.target === id).map(e => (e.source === id ? e.target : e.source)).filter(Boolean);
   for (const c of cells) {
     if (kindOf.get(c.id) !== 'attr') continue;
     const ns = neigh(c.id);
-    const ownerCell = ns.find(n => ent(n) || rel(n));
-    if (!ownerCell) continue;
+    let ownerCell = ns.find(n => ent(n) || rel(n));
+    if (!ownerCell) {
+      if (ns.some(n => kindOf.get(n) === 'attr')) continue; // componente di un attributo composto
+      // nessuna linea: il proprietario è l'entità o l'associazione più vicina
+      const [x, y] = abs(c);
+      let bd = 260;
+      for (const o of cells) { if (!ent(o.id) && !rel(o.id)) continue; const d = distBox(o, x, y); if (d < bd) { bd = d; ownerCell = o.id; } }
+      if (!ownerCell) continue;
+    }
+    if (!c.label && !c.json) { const [x, y] = abs(c); c.label = textNear(x, y, 60); }
     const owner = idMap.get(ownerCell)!;
     const subs = ns.filter(n => n !== ownerCell && (kindOf.get(n) === 'attr' || kindOf.get(n) === 'sub' || (!kindOf.has(n) && byId.get(n)?.vertex)))
       .map(n => byId.get(n)!).filter(s => s.label).sort((a, b) => abs(a)[1] - abs(b)[1] || abs(a)[0] - abs(b)[0]);
@@ -253,6 +301,37 @@ function sheetFrom(cells: Cell[], uid: Uid): { m: Obj; title: string; foreign: b
     const a: Obj = { lx: null, ly: null, ...(c.json || {}), id: newId(c, 'a'), owner, kind: k, name: c.label || 'attributo', dx: x - op[0], dy: y - op[1],
       subs: k === 'comp' ? (subs.length ? subs.map(s => s.label) : c.json?.subs || []) : [] };
     m.attrs.push(a);
+  }
+  // linee da un'entità a una casella di testo, di solito con il pallino in fondo: il testo è il nome
+  // dell'attributo (pallino pieno = chiave)
+  for (const e of edges) {
+    if (e.er) continue;
+    for (const [tEnd, oEnd] of [['target', 'source'], ['source', 'target']] as const) {
+      const t = byId.get(e[tEnd]); const owner = ent(e[oEnd]) || rel(e[oEnd]);
+      if (!t || !owner || kindOf.get(t.id) !== 'note' || usedNotes.has(t.id) || !t.label) continue;
+      const arrow = (tEnd === 'target' ? e.st.endArrow : e.st.startArrow) || '';
+      const fill = tEnd === 'target' ? e.st.endFill : e.st.startFill;
+      const dot = /oval|circle|dot/i.test(arrow);
+      if (!dot && arrow && arrow !== 'none') continue;
+      usedNotes.add(t.id);
+      const [x, y] = abs(t); const op = objPos(owner)!;
+      const key = (dot && fill !== '0') || /<u>|text-decoration:\s*underline/i.test(t.html) || (+t.st.fontStyle & 4);
+      t.label.split('\n').forEach((name, k) => m.attrs.push({ id: uid('a'), owner, kind: key && k === 0 && owner[0] === 'e' ? 'key' : 'simple', name, dx: x - op[0], dy: y - op[1] + k * 16, lx: null, ly: null, subs: [] }));
+      break;
+    }
+  }
+  // linee che partono da un'entità e finiscono nel vuoto (spesso con un pallino in fondo): attributi
+  for (const e of edges) {
+    const f = freeEnd.get(e.id); if (!f || e.er) continue;
+    const other = f.end === 'source' ? e.target : e.source;
+    const owner = ent(other) || rel(other); if (!owner) continue;
+    const arrow = f.end === 'source' ? e.st.startArrow : e.st.endArrow;
+    const fill = f.end === 'source' ? e.st.startFill : e.st.endFill;
+    const name = labelOfEdge(e) || textNear(f.x, f.y, 60);
+    if (!name) continue;
+    const op = objPos(owner)!;
+    const key = /oval|circle|dot/i.test(arrow || '') && fill !== '0' || /<u>/i.test(e.html);
+    m.attrs.push({ id: uid('a'), owner, kind: key && owner[0] === 'e' ? 'key' : 'simple', name, dx: f.x - op[0], dy: f.y - op[1], lx: null, ly: null, subs: [] });
   }
   // tabelle (crow's foot): ogni riga diventa un attributo; le chiavi esterne si saltano,
   // perché diventano associazioni (le linee tra le tabelle)
@@ -320,6 +399,24 @@ function sheetFrom(cells: Cell[], uid: Uid): { m: Obj; title: string; foreign: b
     }
   }
   isaBy.forEach(i => { if (i.children.length) m.isas.push(i); });
+  // nei file disegnati a mano: se qualche linea è tratteggiata, quelle continue sono obbligatorie
+  if (foreign && edges.some(e => !e.er && e.st.dashed === '1')) m.links.forEach((l: Obj) => { if (l.part == null) l.part = 'obb'; });
+  // copertura scritta in un testo vicino alla generalizzazione: «T, D», «(p,s)», «totale, esclusiva»…
+  if (foreign && m.isas.length) {
+    for (const [cid, n] of noteOf) {
+      if (usedNotes.has(cid)) continue;
+      const mm = /^\(?\s*([tp])[a-z]*\s*[,;]\s*([deso])[a-z]*\s*\)?$/i.exec(n.text); if (!mm) continue;
+      let best: Obj = null, bd = Infinity;
+      for (const i of m.isas) {
+        const p = objPos(i.parent)!; const cs = i.children.map((c: string) => objPos(c)!);
+        const mx = (p[0] + cs.reduce((s: number, c: number[]) => s + c[0], 0) / cs.length) / 2, my = (p[1] + cs.reduce((s: number, c: number[]) => s + c[1], 0) / cs.length) / 2;
+        const d = Math.min(Math.hypot(n.x - mx, n.y - my), Math.hypot(n.x - p[0], n.y - p[1]));
+        if (d < bd) { bd = d; best = i; }
+      }
+      if (best && bd < 400) { best.cov = `${mm[1].toLowerCase()},${/[de]/i.test(mm[2]) ? 'e' : 's'}`; usedNotes.add(cid); }
+    }
+  }
+  if (usedNotes.size) m.notes = m.notes.filter((n: Obj) => ![...usedNotes].some(id => noteOf.get(id) === n));
   return { m, title, foreign };
 }
 
