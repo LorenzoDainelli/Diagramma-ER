@@ -1206,7 +1206,7 @@ function newDlg(){
    <div class="dfoot"><button class="btn" data-close>Annulla</button><button class="btn primary" id="newGo">Foglio bianco</button></div>`);
   $('#newGo').onclick=()=>{doc=newDoc(false);hist=[];fut=[];sel.clear();$('#fileName').value=doc.title;closeModal();save();render();fitView();checkOverflow();};
 }
-function loadDoc(d,msg){doc=d;doc.cur=0;hist=[];fut=[];sel.clear();$('#fileName').value=doc.title;save();render();fitView();checkOverflow();toast(msg);}
+function loadDoc(d,msg,orig){doc=d;doc.cur=0;hist=orig?orig.map((m,i)=>({sh:i,s:JSON.stringify(m)})).reverse():[];fut=[];sel.clear();$('#fileName').value=doc.title;save();render();fitView();checkOverflow();toast(msg);}
 async function openFile(f){
   const buf=new Uint8Array(await f.arrayBuffer());
   const head=new TextDecoder('latin1').decode(buf.subarray(0,1024));
@@ -1216,9 +1216,14 @@ async function openFile(f){
   if(/\.(drawio|xml|svg)$/i.test(f.name)||/<mxfile|<mxGraphModel/.test(head)){const text=new TextDecoder().decode(buf);const D=await drawioMod();
     if(D.isDrawio(text)||/<svg/i.test(head)){const r=await D.fromDrawio(text,uid).catch(()=>null);
       if(r&&r.sheets.some(s=>s.m.ents.length||s.m.rels.length||s.m.notes.length)){
-        r.sheets.forEach(sh=>{const m=sh.m;m.ents.forEach(e=>{const auto=m.attrs.filter(a=>a.owner===e.id&&a._auto);auto.forEach(a=>delete a._auto);if(auto.length)placeAttrs(e,auto,m);});});
-        return loadDoc({title:f.name.replace(/(\.drawio)?\.(drawio|xml|svg)$/i,'')||'Diagramma',cur:0,sheets:r.sheets},
-          r.foreign?`Importato da draw.io: ${r.sheets.length>1?r.sheets.length+' fogli':'1 foglio'}. Controlla le molteplicità; «Sistema tutto» (tasto destro) riordina il disegno.`:'Diagramma riaperto da draw.io.');}
+        r.sheets.forEach(sh=>sh.m.attrs.forEach(a=>delete a._auto));
+        const d={title:f.name.replace(/(\.drawio)?\.(drawio|xml|svg)$/i,'')||'Diagramma',cur:0,sheets:r.sheets};
+        // disegnato a mano in draw.io: le forme qui hanno misure diverse e il foglio è un A4,
+        // quindi si riordina come con «Sistema tutto» (si annulla con Ctrl+Z)
+        let undoable=null;
+        if(r.foreign){doc=d;const before=JSON.stringify(d.sheets.map(s=>s.m));d.sheets.forEach((sh,i)=>{d.cur=i;if(sh.m.ents.length)arrange();});d.cur=0;undoable=JSON.parse(before);}
+        return loadDoc(d,
+          r.foreign?`Importato da draw.io e riordinato (Ctrl+Z per la disposizione originale). Controlla le molteplicità.`:'Diagramma riaperto da draw.io.',undoable);}
       return errDlg(r?`In «${f.name}» non ho trovato entità, associazioni o note da importare.`:`«${f.name}» non è un file draw.io leggibile. Se è compresso in modo particolare, in draw.io usa File → Esporta come → XML, senza compressione.`);}}
   if(/\.json$/i.test(f.name)||head.trim().startsWith('{')){const d=parseDocJson(new TextDecoder().decode(buf));
     if(d)return loadDoc(d,'Diagramma aperto.');return errDlg('Questo file .json non è un diagramma di ER Studio.');}
