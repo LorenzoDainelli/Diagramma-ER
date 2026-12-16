@@ -4,10 +4,24 @@ import { encodeDoc, decodeDoc, docToJson, parseDocJson } from './io/data';
 import { toLogical, vincoli, obbligatorie, TIPI, STRADE } from './logic/logico';
 import { toSql, DIALETTI } from './logic/sql';
 // PDF e immagini si caricano solo quando servono (jsPDF e pdf-lib sono pesanti)
-const exportPdf=async(...a)=>(await import('./io/export')).exportPdf(...a);
-const svgToPngBlob=async(...a)=>(await import('./io/export')).svgToPngBlob(...a);
-const readPdfData=async(...a)=>(await import('./io/pdfdata')).readPdfData(...a);
-const drawioMod=()=>import('./io/drawio');
+// Le parti caricate al momento (export, PDF, draw.io) hanno nomi che cambiano a ogni aggiornamento del sito:
+// una pagina aperta da prima dell'aggiornamento non le trova più. In quel caso si salva e si ricarica da sola.
+const STALE_KEY='erstudio-stale';
+function staleModule(e){
+  const msg=String(e&&e.message||e);
+  if(!/dynamically imported module|module script failed|error loading dynamically|Importing a module script/i.test(msg))throw e;
+  let last=0;try{last=+sessionStorage.getItem(STALE_KEY)||0;}catch(x){}
+  if(Date.now()-last>60000){
+    try{localStorage.setItem(STORE_KEY,JSON.stringify({doc,S}));sessionStorage.setItem(STALE_KEY,String(Date.now()));}catch(x){}
+    location.reload();
+    throw new Error('ER Studio si è aggiornato: ricarico la pagina, il diagramma è salvato.');}
+  throw new Error('non riesco a scaricare una parte dell\'app. Controlla la connessione e ricarica la pagina con Ctrl+F5.');
+}
+const lazyImport=f=>f().catch(staleModule);
+const exportPdf=async(...a)=>(await lazyImport(()=>import('./io/export'))).exportPdf(...a);
+const svgToPngBlob=async(...a)=>(await lazyImport(()=>import('./io/export'))).svgToPngBlob(...a);
+const readPdfData=async(...a)=>(await lazyImport(()=>import('./io/pdfdata'))).readPdfData(...a);
+const drawioMod=()=>lazyImport(()=>import('./io/drawio'));
 function downloadBlob(blob,name){const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);}
 const STORE_KEY='erstudio';
 // L'app parte solo dal sito ufficiale: una copia salvata o pubblicata altrove si ferma qui.
@@ -459,8 +473,9 @@ function fit(force){
   const A=paperBox(sh),k=m.k||1,bw=b.x2-b.x1,bh=b.y2-b.y1;m.k=k;
   m.tx=A.x+(A.w-bw*k)/2-b.x1*k;m.ty=A.y+(A.h-bh*k)/2-b.y1*k;
 }
-function checkOverflow(){$('#banner').hidden=true;}
+function checkOverflow(){}
 $('#banner').addEventListener('click',ev=>{const b=ev.target.closest('[data-b]');if(!b)return;
+  if(b.dataset.b==='reload'){try{localStorage.setItem(STORE_KEY,JSON.stringify({doc,S}));}catch(e){}location.reload();return;}
   if(b.dataset.b==='fit'){commit();fit(true);save();render();}else{bannerDismissed=true;$('#banner').hidden=true;}});
 
 /* ================= creazione elementi ================= */
@@ -1655,4 +1670,13 @@ load();
 $('#fileName').value=doc.title;
 applySettings();
 applyUi();
-requestAnimationFrame(()=>{fitView();renderTabs();checkOverflow();});
+requestAnimationFrame(()=>{fitView();renderTabs();checkOverflow();
+  try{if(sessionStorage.getItem(STALE_KEY)){sessionStorage.removeItem(STALE_KEY);toast('ER Studio si è aggiornato alla versione nuova. Il diagramma è salvato: puoi riprovare.');}}catch(e){}});
+// versione nuova pubblicata mentre la pagina è aperta: lo si dice subito, con un pulsante per ricaricare
+(function watchVersion(){
+  const cur=document.querySelector('script[type="module"][src*="assets/"]');if(!cur)return;const mine=new URL(cur.getAttribute('src'),location.href).pathname.split('/').pop();
+  let told=false;const check=async()=>{if(told||document.hidden)return;
+    try{const r=await fetch('./index.html',{cache:'no-store'});if(!r.ok)return;const t=await r.text();const m=t.match(/src="[^"]*assets\/([^"]+\.js)"/);
+      if(m&&m[1]!==mine){told=true;const bn=$('#banner');bn.innerHTML=`<span class="grow"><b>È uscita una versione nuova di ER Studio.</b> Il diagramma è salvato.</span><button class="btn primary sm" data-b="reload">Ricarica</button>`;bn.hidden=false;}}catch(e){}};
+  document.addEventListener('visibilitychange',check);setInterval(check,10*60*1000);setTimeout(check,30000);
+})();
